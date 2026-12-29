@@ -21,6 +21,40 @@ build-depends: scan3d-pipeline ^>=0.1
 -- TODO: a short example that compiles
 ```
 
+## Command line
+
+The `scan3d` executable runs the pipeline from a shell. It needs `ffprobe` (from FFmpeg) on
+the `PATH`.
+
+```bash
+scan3d probe video.mp4       # print the duration, codec, size, frame rate and rotation
+scan3d frames ...            # extract frames from the video
+scan3d reconstruct ...       # build a 3D model from the frames
+scan3d clean ...             # clean the model
+scan3d openscad ...          # emit parametric OpenSCAD code
+scan3d scan video.mp4        # run the whole chain, in that order
+```
+
+An unknown sub-command fails with an error that names it and lists the valid ones.
+
+### Video probe
+
+`probe` reads a video file with `ffprobe`, called through `System.Process.Argv` (an argument
+vector, never a shell). It returns a `VideoMeta`: the duration, the codec, the width, the
+height, the frame rate and the rotation. It fails with an error that names the path when the
+file is missing, and with an error that names the file and the reason when `ffprobe` cannot
+read it or finds no stream.
+
+### Scan validation
+
+Before a scan starts, the probed video is validated. It is rejected when it is shorter than
+the minimum duration, narrower or shorter than the minimum resolution, or has no usable
+frame. Each rejection names the field and the value that failed, for example the duration of
+a 0.5 second video checked against a minimum of 2 seconds.
+
+The `VideoSource` record carries the video path, its `VideoMeta` and the working directory
+from one step to the next.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):
