@@ -7,7 +7,8 @@ module Main (main) where
 
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Scan3D.CLI (parseCommand, renderCliError)
+import Scan3D.CLI (Command (..), parseCommand, renderCliError)
+import Scan3D.CLI.Probe (probe, renderProbeError)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (stderr)
@@ -18,4 +19,8 @@ main = do
   args <- getArgs
   case parseCommand (map T.pack args) of
     Left e -> TIO.hPutStrLn stderr (renderCliError e) >> exitFailure
+    Right (CmdProbe v) ->
+      probe v >>= \case
+        Left e -> TIO.hPutStrLn stderr (renderProbeError e) >> exitFailure
+        Right m -> print m
     Right c -> print c
