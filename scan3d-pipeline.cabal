@@ -40,6 +40,7 @@ library
                     Scan3D.CLI
                     Scan3D.CLI.Probe
                     Scan3D.Validation
+                    Scan3D.VideoSource
   build-depends:    base >=4.19 && <5
                   , aeson >=2 && <3
                   , argv-process
@@ -63,8 +64,10 @@ test-suite spec
   other-modules:    Scan3D.CLISpec
                     Scan3D.CLI.ProbeSpec
                     Scan3D.ValidationSpec
+                    Scan3D.VideoSourceSpec
   ghc-options:      -threaded
   build-depends:    base
+                  , aeson
                   , argv-process
                   , directory
                   , scan3d-pipeline
