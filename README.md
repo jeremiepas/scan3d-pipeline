@@ -17,8 +17,19 @@ build-depends: scan3d-pipeline ^>=0.1
 
 ## Example
 
+Parse the arguments of the `scan3d` command line, without running anything:
+
 ```haskell
--- TODO: a short example that compiles
+{-# LANGUAGE OverloadedStrings #-}
+
+import qualified Data.Text.IO as T
+import Scan3D.CLI (parseCommand, renderCliError)
+
+main :: IO ()
+main =
+  case parseCommand ["openscad", "work"] of
+    Left err -> T.putStrLn (renderCliError err)
+    Right cmd -> print cmd
 ```
 
 ## Command line
