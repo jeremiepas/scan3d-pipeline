@@ -1,3 +1,7 @@
+-- SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 jeremie de pas
+-- See the LICENSE file at the root of the package.
+
 -- | The @scan3d@ executable.
 module Main (main) where
 

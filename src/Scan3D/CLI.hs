@@ -1,3 +1,7 @@
+-- SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 jeremie de pas
+-- See the LICENSE file at the root of the package.
+
 -- | The command line of @scan3d@: the sub-commands and the parsing of their arguments.
 module Scan3D.CLI
   ( Command (..)
