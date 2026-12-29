@@ -9,6 +9,9 @@ module Scan3D.CLI
   , validCommands
   , parseCommand
   , renderCliError
+  , Stage (..)
+  , scanPlan
+  , runScan
   ) where
 
 import Data.Text (Text)
@@ -58,3 +61,22 @@ renderCliError = \case
   MissingCommand valid -> "missing sub-command; valid: " <> T.intercalate ", " valid
   UnknownCommand w valid -> "unknown sub-command " <> w <> "; valid: " <> T.intercalate ", " valid
   BadArguments n -> "wrong arguments for the sub-command " <> n
+
+-- | A stage of the chain run by @scan@.
+data Stage = StageProbe | StageFrames | StageReconstruct | StageClean | StageOpenScad
+  deriving stock (Eq, Show, Enum, Bounded)
+
+-- | The stages @scan@ runs, each once, in order.
+scanPlan :: [Stage]
+scanPlan = [StageProbe, StageFrames, StageReconstruct, StageClean, StageOpenScad]
+
+-- | Run the stages of 'scanPlan' in order with the given runner. It stops at the first
+-- failing stage, returns it with its error, and never runs a later stage.
+runScan :: Monad m => (Stage -> m (Either Text ())) -> m (Either (Stage, Text) ())
+runScan run = go scanPlan
+  where
+    go [] = pure (Right ())
+    go (st : rest) =
+      run st >>= \case
+        Left e -> pure (Left (st, e))
+        Right () -> go rest
