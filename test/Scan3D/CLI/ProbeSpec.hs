@@ -10,7 +10,7 @@ import Data.Either (isRight)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
-import System.Process.Argv (End (..), Result (..), run)
+import System.Process.Argv (End (..), Result (..), StartError (..), run)
 import Test.Hspec
 
 -- | Run an action with a scratch directory, removed after it.
@@ -52,6 +52,17 @@ spec = describe "probe" $ do
     r `shouldBe` Left (MissingFile "/nonexistent.mp4")
     either renderProbeError (const "") r `shouldSatisfy` T.isInfixOf "/nonexistent.mp4"
 
+  it "refuses a text file named .mp4, naming the file and the reason" $ withScratch $ \dir -> do
+    let file = dir <> "/fake.mp4"
+    writeFile file "this is not a video\n"
+    r <- probe file
+    case r of
+      Left e@(Unreadable p why) -> do
+        p `shouldBe` file
+        T.null (T.strip why) `shouldBe` False
+        renderProbeError e `shouldSatisfy` T.isInfixOf (T.pack file)
+      other -> expectationFailure (show other)
+
   describe "parseProbeOutput" $ do
     it "reads the rotation from the side data and the tag" $ do
       let side = "{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"width\":1080,\"height\":1920,\"r_frame_rate\":\"30/1\",\"side_data_list\":[{\"rotation\":-90}]}],\"format\":{\"duration\":\"2.5\"}}"
@@ -75,5 +86,21 @@ spec = describe "probe" $ do
     it "fails as unreadable with no stream or only audio" $ do
       classifyProbe "a.mp4" True ok (Just []) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
       classifyProbe "a.mp4" True ok (Just [Stream False meta]) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
+    it "reports a missing file whatever the process result" $
+      mapM_
+        (\r -> classifyProbe "a.mp4" False r Nothing `shouldBe` Left (MissingFile "a.mp4"))
+        [ ok
+        , Right (Result (Exited 1) "" "x")
+        , Right (Result TimedOut "" "")
+        , Left (ProgramNotStarted "ffprobe" (userError "gone"))
+        ]
+    it "reports an ffprobe that cannot start, naming the file" $
+      case classifyProbe "a.mp4" True (Left (ProgramNotStarted "ffprobe" (userError "gone"))) Nothing of
+        Left e@(ProbeToolUnavailable "a.mp4" _) -> renderProbeError e `shouldSatisfy` T.isInfixOf "a.mp4"
+        other -> expectationFailure (show other)
+    it "fails as unreadable when the output is not decodable" $
+      classifyProbe "a.mp4" True ok Nothing `shouldSatisfy` \case
+        Left (Unreadable "a.mp4" _) -> True
+        _ -> False
     it "returns the first video stream" $
       classifyProbe "a.mp4" True ok (Just [Stream False meta, Stream True meta]) `shouldBe` Right meta
