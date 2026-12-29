@@ -39,12 +39,16 @@ the `PATH`.
 
 ```bash
 scan3d probe video.mp4       # print the duration, codec, size, frame rate and rotation
-scan3d frames ...            # extract frames from the video
-scan3d reconstruct ...       # build a 3D model from the frames
-scan3d clean ...             # clean the model
-scan3d openscad ...          # emit parametric OpenSCAD code
-scan3d scan video.mp4        # run the whole chain, in that order
+scan3d frames VIDEO WORKDIR  # extract frames from the video
+scan3d reconstruct WORKDIR   # build a 3D model from the frames
+scan3d clean WORKDIR         # clean the model
+scan3d openscad WORKDIR      # emit parametric OpenSCAD code
+scan3d scan VIDEO WORKDIR    # run the whole chain, in that order
 ```
+
+Only `probe` is implemented. The other sub-commands exit with a non-zero status and the message
+"not implemented yet" until their change lands. `scan` probes and validates the video, builds its
+`VideoSource`, then stops at the first stage that is not implemented.
 
 An unknown sub-command fails with an error that names it and lists the valid ones.
 
@@ -58,7 +62,8 @@ read it or finds no stream.
 
 ### Scan validation
 
-Before a scan starts, the probed video is validated. It is rejected when it is shorter than
+Before a scan starts, `scan` validates the probed video with the default thresholds (2 seconds,
+640x480, on the coded frame before the rotation). It is rejected when it is shorter than
 the minimum duration, narrower or shorter than the minimum resolution, or has no usable
 frame. Each rejection names the field and the value that failed, for example the duration of
 a 0.5 second video checked against a minimum of 2 seconds.

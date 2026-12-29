@@ -8,6 +8,11 @@
 -- The output is the JSON of @ffprobe -print_format json -show_streams -show_format@ (see the ffprobe
 -- documentation, \"Writers: json\"). The rotation comes from the @rotation@ field of the
 -- @side_data_list@ of the stream (recent ffmpeg) or from the @rotate@ tag (older ffmpeg).
+--
+-- The two sources use opposite directions. The @rotate@ tag is the clockwise rotation to apply on
+-- display. The @rotation@ of the @display_matrix@ side data comes from @av_display_rotation_get@ and
+-- is counter-clockwise (see the @display_matrix@ documentation of libavutil). Both are converted to
+-- the clockwise rotation, so one file gives the same 'vmRotation' with any ffmpeg version.
 module Scan3D.CLI.Probe
   ( VideoMeta (..)
   , Stream (..)
@@ -43,14 +48,15 @@ data VideoMeta = VideoMeta
   , vmFps :: Double
   -- ^ The frame rate, in frames per second.
   , vmRotation :: Int
-  -- ^ The rotation to apply on display, in degrees, from 0 to 359.
+  -- ^ The clockwise rotation to apply on display, in degrees, from 0 to 359.
   }
   deriving stock (Eq, Show)
 
--- | A stream of a probed file, as far as the probe needs it.
+-- | A stream of a probed file, as far as the probe needs it. It is exposed for the tests.
 data Stream = Stream
   { streamIsVideo :: Bool
-  -- ^ Whether the @codec_type@ of the stream is @video@.
+  -- ^ Whether the @codec_type@ of the stream is @video@ and it is not a cover picture
+  -- (@disposition.attached_pic@).
   , streamMeta :: VideoMeta
   -- ^ Its metadata; a field @ffprobe@ did not give is 0, or @unknown@ for the codec.
   }
@@ -78,21 +84,22 @@ probe :: FilePath -> IO (Either ProbeError VideoMeta)
 probe path = do
   exists <- doesFileExist path
   if not exists
-    then pure (classifyProbe path False (Left EmptyArgumentVector) Nothing)
+    then pure (Left (MissingFile path))
     else do
       r <-
         runWith
           defaultOptions {timeLimitSeconds = Just 30}
-          ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", T.pack path]
+          ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", "file:" <> T.pack path]
       pure $ classifyProbe path True r $ case r of
-        Right (Result (Exited 0) out _) -> either (const Nothing) Just (parseProbeOutput out)
-        _ -> Nothing
+        Right (Result (Exited 0) out _) -> parseProbeOutput out
+        _ -> Left "ffprobe gave no output"
 
 -- | Decide the outcome of a probe. The arguments are the path, whether the file exists, how @ffprobe@
--- ran, and the streams decoded from its output ('Nothing' when it could not be decoded).
+-- ran, and the streams decoded from its output (or the reason why they could not be decoded).
+-- It is exposed for the tests.
 --
 -- A missing file wins over everything else. A non-zero exit is never a success.
-classifyProbe :: FilePath -> Bool -> Either StartError Result -> Maybe [Stream] -> Either ProbeError VideoMeta
+classifyProbe :: FilePath -> Bool -> Either StartError Result -> Either String [Stream] -> Either ProbeError VideoMeta
 classifyProbe path exists started streams
   | not exists = Left (MissingFile path)
   | otherwise = case started of
@@ -101,8 +108,8 @@ classifyProbe path exists started streams
       Right (Result (Exited n) _ err)
         | n /= 0 -> Left (Unreadable path (nonEmpty ("ffprobe exited with " <> T.pack (show n)) (T.strip err)))
         | otherwise -> case streams of
-            Nothing -> Left (Unreadable path "the output of ffprobe is not valid JSON")
-            Just ss -> case filter streamIsVideo ss of
+            Left why -> Left (Unreadable path ("cannot decode the output of ffprobe: " <> T.pack why))
+            Right ss -> case filter streamIsVideo ss of
               [] -> Left (Unreadable path "no video stream")
               s : _ -> Right (streamMeta s)
   where
@@ -148,6 +155,10 @@ parseStream fmtDuration = withObject "stream" $ \o -> do
   afr <- o .:? "avg_frame_rate"
   dur <- (>>= readNumber) <$> o .:? "duration"
   tags <- o .:? "tags"
+  disposition <- o .:? "disposition"
+  attached <- case disposition of
+    Just dv -> withObject "disposition" (\d -> (>>= readNumber) <$> d .:? "attached_pic") dv
+    Nothing -> pure Nothing
   sides <- fromMaybe [] <$> o .:? "side_data_list"
   tagRot <- case tags of
     Just tv -> withObject "tags" (\to -> (>>= readNumber) <$> to .:? "rotate") tv
@@ -156,12 +167,13 @@ parseStream fmtDuration = withObject "stream" $ \o -> do
   let rate = case filter (> 0) (map readRate (mapMaybe id [afr, rfr])) of
         r : _ -> r
         [] -> 0
-      rot = case mapMaybe id (toList sideRots) ++ toList tagRot of
+      -- The side data is counter-clockwise, the tag is clockwise: both become clockwise.
+      rot = case map negate (mapMaybe id (toList sideRots)) ++ toList tagRot of
         r : _ -> ((round r :: Int) `mod` 360 + 360) `mod` 360
         [] -> 0
   pure
     Stream
-      { streamIsVideo = kind == Just ("video" :: Text)
+      { streamIsVideo = kind == Just ("video" :: Text) && attached /= Just 1
       , streamMeta =
           VideoMeta
             { vmDuration = fromMaybe fmtDuration dur

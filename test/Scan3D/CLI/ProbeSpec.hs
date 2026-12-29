@@ -6,20 +6,23 @@
 module Scan3D.CLI.ProbeSpec (spec) where
 
 import Control.Exception (bracket)
-import Data.Either (isRight)
 import Data.Text qualified as T
+import Data.Unique (hashUnique, newUnique)
 import Scan3D.CLI.Probe
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Process (getCurrentPid)
 import System.Process.Argv (End (..), Result (..), StartError (..), run)
 import Test.Hspec
 
--- | Run an action with a scratch directory, removed after it.
+-- | Run an action with a scratch directory, unique to the process and the call, removed after it.
 withScratch :: (FilePath -> IO a) -> IO a
 withScratch =
   bracket
     ( do
         tmp <- getTemporaryDirectory
-        let d = tmp <> "/scan3d-probe-spec"
+        pid <- getCurrentPid
+        u <- newUnique
+        let d = tmp <> "/scan3d-probe-spec-" <> show pid <> "-" <> show (hashUnique u)
         createDirectoryIfMissing True d
         pure d
     )
@@ -30,21 +33,21 @@ spec :: Spec
 spec = describe "probe" $ do
   it "reads a 10 s, 1920x1080, 30 fps MP4" $ withScratch $ \dir -> do
     let file = dir <> "/fixture.mp4"
+    -- mpeg4 is always built into ffmpeg, unlike libx264.
     made <-
       run
         [ "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=10:size=1920x1080:rate=30"
-        , "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", T.pack file
+        , "-c:v", "mpeg4", "-pix_fmt", "yuv420p", T.pack file
         ]
     fmap resultEnd made `shouldBe` Right (Exited 0)
     r <- probe file
-    r `shouldSatisfy` isRight
     case r of
       Right m -> do
         vmDuration m `shouldSatisfy` (\d -> abs (d - 10) < 0.1)
         vmWidth m `shouldBe` 1920
         vmHeight m `shouldBe` 1080
         vmFps m `shouldSatisfy` (\f -> abs (f - 30) < 0.001)
-        vmCodec m `shouldBe` "h264"
+        vmCodec m `shouldBe` "mpeg4"
         vmRotation m `shouldBe` 0
       Left e -> expectationFailure (T.unpack (renderProbeError e))
   it "refuses a missing file, naming the path" $ do
@@ -64,12 +67,18 @@ spec = describe "probe" $ do
       other -> expectationFailure (show other)
 
   describe "parseProbeOutput" $ do
-    it "reads the rotation from the side data and the tag" $ do
+    it "gives the same clockwise rotation from the side data and from the tag" $ do
       let side = "{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"width\":1080,\"height\":1920,\"r_frame_rate\":\"30/1\",\"side_data_list\":[{\"rotation\":-90}]}],\"format\":{\"duration\":\"2.5\"}}"
           tag = "{\"streams\":[{\"codec_type\":\"video\",\"tags\":{\"rotate\":\"90\"}}]}"
-      fmap (map (vmRotation . streamMeta)) (parseProbeOutput side) `shouldBe` Right [270]
+      fmap (map (vmRotation . streamMeta)) (parseProbeOutput side) `shouldBe` Right [90]
       fmap (map (vmDuration . streamMeta)) (parseProbeOutput side) `shouldBe` Right [2.5]
       fmap (map (vmRotation . streamMeta)) (parseProbeOutput tag) `shouldBe` Right [90]
+    it "reads a counter-clockwise side data of 90 as a clockwise 270" $
+      fmap (map (vmRotation . streamMeta)) (parseProbeOutput "{\"streams\":[{\"codec_type\":\"video\",\"side_data_list\":[{\"rotation\":90}]}]}")
+        `shouldBe` Right [270]
+    it "ignores a cover picture" $ do
+      let cover = "{\"streams\":[{\"codec_type\":\"video\",\"disposition\":{\"attached_pic\":1}},{\"codec_type\":\"video\",\"disposition\":{\"attached_pic\":0}}]}"
+      fmap (map streamIsVideo) (parseProbeOutput cover) `shouldBe` Right [False, True]
     it "refuses text that is not JSON" $
       parseProbeOutput "nope" `shouldSatisfy` either (const True) (const False)
 
@@ -77,30 +86,30 @@ spec = describe "probe" $ do
     let ok = Right (Result (Exited 0) "" "")
         meta = VideoMeta 10 "h264" 1920 1080 30 0
     it "reports a missing file before anything else" $
-      classifyProbe "a.mp4" False ok (Just [Stream True meta]) `shouldBe` Left (MissingFile "a.mp4")
+      classifyProbe "a.mp4" False ok (Right [Stream True meta]) `shouldBe` Left (MissingFile "a.mp4")
     it "names the file and the reason of a non-zero exit" $
-      classifyProbe "a.mp4" True (Right (Result (Exited 1) "" "Invalid data\n")) Nothing
+      classifyProbe "a.mp4" True (Right (Result (Exited 1) "" "Invalid data\n")) (Left "x")
         `shouldBe` Left (Unreadable "a.mp4" "Invalid data")
     it "fails as unreadable on a time out" $
-      classifyProbe "a.mp4" True (Right (Result TimedOut "" "")) Nothing `shouldBe` Left (Unreadable "a.mp4" "timed out")
+      classifyProbe "a.mp4" True (Right (Result TimedOut "" "")) (Left "x") `shouldBe` Left (Unreadable "a.mp4" "timed out")
     it "fails as unreadable with no stream or only audio" $ do
-      classifyProbe "a.mp4" True ok (Just []) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
-      classifyProbe "a.mp4" True ok (Just [Stream False meta]) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
+      classifyProbe "a.mp4" True ok (Right []) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
+      classifyProbe "a.mp4" True ok (Right [Stream False meta]) `shouldBe` Left (Unreadable "a.mp4" "no video stream")
     it "reports a missing file whatever the process result" $
       mapM_
-        (\r -> classifyProbe "a.mp4" False r Nothing `shouldBe` Left (MissingFile "a.mp4"))
+        (\r -> classifyProbe "a.mp4" False r (Left "x") `shouldBe` Left (MissingFile "a.mp4"))
         [ ok
         , Right (Result (Exited 1) "" "x")
         , Right (Result TimedOut "" "")
         , Left (ProgramNotStarted "ffprobe" (userError "gone"))
         ]
     it "reports an ffprobe that cannot start, naming the file" $
-      case classifyProbe "a.mp4" True (Left (ProgramNotStarted "ffprobe" (userError "gone"))) Nothing of
+      case classifyProbe "a.mp4" True (Left (ProgramNotStarted "ffprobe" (userError "gone"))) (Left "x") of
         Left e@(ProbeToolUnavailable "a.mp4" _) -> renderProbeError e `shouldSatisfy` T.isInfixOf "a.mp4"
         other -> expectationFailure (show other)
-    it "fails as unreadable when the output is not decodable" $
-      classifyProbe "a.mp4" True ok Nothing `shouldSatisfy` \case
-        Left (Unreadable "a.mp4" _) -> True
+    it "fails as unreadable with the decoding error when the output is not decodable" $
+      classifyProbe "a.mp4" True ok (Left "bad shape") `shouldSatisfy` \case
+        Left (Unreadable "a.mp4" why) -> "bad shape" `T.isInfixOf` why
         _ -> False
     it "returns the first video stream" $
-      classifyProbe "a.mp4" True ok (Just [Stream False meta, Stream True meta]) `shouldBe` Right meta
+      classifyProbe "a.mp4" True ok (Right [Stream False meta, Stream True meta]) `shouldBe` Right meta

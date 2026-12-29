@@ -15,7 +15,9 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (VideoMeta (..))
 
--- | The configured minimums a video must reach. Every bound is inclusive.
+-- | The configured minimums a video must reach. Every bound is inclusive. The width and the height
+-- are those of the coded frame, before the rotation: a portrait video coded as 480x640 is refused by
+-- the default thresholds, while 1920x1080 with a rotation of 90 is accepted.
 data Thresholds = Thresholds
   { minDuration :: Double
   -- ^ The minimum duration, in seconds.

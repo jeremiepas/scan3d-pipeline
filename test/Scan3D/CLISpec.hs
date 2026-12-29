@@ -61,6 +61,8 @@ parseSpec = describe "parseCommand" $ do
   it "refuses a known sub-command with the wrong arguments" $ do
     parseCommand ["scan", "a.mp4"] `shouldBe` Left (BadArguments "scan")
     parseCommand ["clean"] `shouldBe` Left (BadArguments "clean")
+  it "shows the usage of a sub-command with the wrong arguments" $
+    renderCliError (BadArguments "scan") `shouldSatisfy` T.isInfixOf "scan VIDEO WORKDIR"
   it "refuses probe without a path or with an extra one" $ do
     parseCommand ["probe"] `shouldBe` Left (BadArguments "probe")
     parseCommand ["probe", "a.mp4", "extra"] `shouldBe` Left (BadArguments "probe")

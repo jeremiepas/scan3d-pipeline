@@ -60,7 +60,15 @@ renderCliError :: CliError -> Text
 renderCliError = \case
   MissingCommand valid -> "missing sub-command; valid: " <> T.intercalate ", " valid
   UnknownCommand w valid -> "unknown sub-command " <> w <> "; valid: " <> T.intercalate ", " valid
-  BadArguments n -> "wrong arguments for the sub-command " <> n
+  BadArguments n -> "wrong arguments for the sub-command " <> n <> "; usage: scan3d " <> usage n
+
+-- | The expected arguments of a sub-command.
+usage :: Text -> Text
+usage n = n <> " " <> case n of
+  "probe" -> "VIDEO"
+  "frames" -> "VIDEO WORKDIR"
+  "scan" -> "VIDEO WORKDIR"
+  _ -> "WORKDIR"
 
 -- | A stage of the chain run by @scan@.
 data Stage = StageProbe | StageFrames | StageReconstruct | StageClean | StageOpenScad

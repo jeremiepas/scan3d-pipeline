@@ -6,9 +6,11 @@
 -- exposes each step as a sub-command (@probe@, @frames@, @reconstruct@,
 -- @clean@, @openscad@) and @scan@ to run the whole chain.
 --
--- The command-line layer lives in @Scan3D.CLI@: it reads video metadata with
--- @ffprobe@ (called through an argument vector, never a shell), validates
--- that a video can produce a scan, and dispatches the sub-commands.
+-- The command-line layer lives in "Scan3D.CLI", which dispatches the
+-- sub-commands. "Scan3D.CLI.Probe" reads video metadata with @ffprobe@
+-- (called through an argument vector, never a shell), "Scan3D.Validation"
+-- checks that a video can produce a scan, and "Scan3D.VideoSource" carries
+-- the probed video from one step to the next.
 module Scan3D
   (
   ) where
