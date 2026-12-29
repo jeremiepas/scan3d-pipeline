@@ -8,7 +8,7 @@
 #   devenv shell -- lib-sdist     build the source tarball, then build and test from it alone
 #   devenv shell -- lib-ci        all of the above, in that order (what the CI runs)
 #   devenv shell -- lib-dist      the two files of a release: the source tarball and the docs tarball
-{ pkgs, ... }:
+{ pkgs, config, ... }:
 let
   hp = pkgs.haskell.packages.ghc910;
 in
@@ -22,6 +22,10 @@ in
     pkgs.gnutar
     pkgs.gzip
   ];
+
+  # cabal reads Hackage directly and the author's packages (argv-process) from
+  # hackage.avionix.space, locally as in CI (.github/cabal.config).
+  env.CABAL_CONFIG = "${config.devenv.root}/.github/cabal.config";
 
   scripts = {
     # -Werror is given here and not in the cabal file: a published library must still build when a

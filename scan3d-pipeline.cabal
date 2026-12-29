@@ -37,14 +37,27 @@ library
   import:           shared
   hs-source-dirs:   src
   exposed-modules:  Scan3D
+                    Scan3D.CLI
   build-depends:    base >=4.19 && <5
+                  , argv-process
+                  , text
+
+executable scan3d
+  import:           shared
+  hs-source-dirs:   app
+  main-is:          Main.hs
+  build-depends:    base
+                  , scan3d-pipeline
+                  , text
 
 test-suite spec
   import:           shared
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Spec.hs
+  other-modules:    Scan3D.CLISpec
   ghc-options:      -threaded
   build-depends:    base
                   , scan3d-pipeline
                   , hspec >=2.10 && <3
+                  , text

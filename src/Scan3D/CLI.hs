@@ -1,0 +1,56 @@
+-- | The command line of @scan3d@: the sub-commands and the parsing of their arguments.
+module Scan3D.CLI
+  ( Command (..)
+  , CliError (..)
+  , validCommands
+  , parseCommand
+  , renderCliError
+  ) where
+
+import Data.Text (Text)
+import Data.Text qualified as T
+
+-- | A parsed sub-command of @scan3d@.
+data Command
+  = CmdProbe FilePath
+  | CmdFrames FilePath FilePath
+  | CmdReconstruct FilePath
+  | CmdClean FilePath
+  | CmdOpenScad FilePath
+  | CmdScan FilePath FilePath
+  deriving stock (Eq, Show)
+
+-- | Why the arguments of @scan3d@ were refused.
+data CliError
+  = -- | No sub-command was given; carries the valid names.
+    MissingCommand [Text]
+  | -- | The first word is not a sub-command; carries that word and the valid names.
+    UnknownCommand Text [Text]
+  | -- | A known sub-command got missing or extra arguments; carries its name.
+    BadArguments Text
+  deriving stock (Eq, Show)
+
+-- | The names of the sub-commands, in the order of the chain.
+validCommands :: [Text]
+validCommands = ["probe", "frames", "reconstruct", "clean", "openscad", "scan"]
+
+-- | Parse the arguments of @scan3d@ (the sub-command first). It is case-sensitive.
+parseCommand :: [Text] -> Either CliError Command
+parseCommand [] = Left (MissingCommand validCommands)
+parseCommand (name : args) = case (name, map T.unpack args) of
+  ("probe", [v]) -> Right (CmdProbe v)
+  ("frames", [v, d]) -> Right (CmdFrames v d)
+  ("reconstruct", [d]) -> Right (CmdReconstruct d)
+  ("clean", [d]) -> Right (CmdClean d)
+  ("openscad", [d]) -> Right (CmdOpenScad d)
+  ("scan", [v, d]) -> Right (CmdScan v d)
+  _
+    | name `elem` validCommands -> Left (BadArguments name)
+    | otherwise -> Left (UnknownCommand name validCommands)
+
+-- | The text shown to the user for a 'CliError'.
+renderCliError :: CliError -> Text
+renderCliError = \case
+  MissingCommand valid -> "missing sub-command; valid: " <> T.intercalate ", " valid
+  UnknownCommand w valid -> "unknown sub-command " <> w <> "; valid: " <> T.intercalate ", " valid
+  BadArguments n -> "wrong arguments for the sub-command " <> n
