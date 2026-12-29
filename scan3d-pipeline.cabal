@@ -38,8 +38,12 @@ library
   hs-source-dirs:   src
   exposed-modules:  Scan3D
                     Scan3D.CLI
+                    Scan3D.CLI.Probe
   build-depends:    base >=4.19 && <5
+                  , aeson >=2 && <3
                   , argv-process
+                  , directory
+                  , scientific
                   , text
 
 executable scan3d
@@ -56,8 +60,11 @@ test-suite spec
   hs-source-dirs:   test
   main-is:          Spec.hs
   other-modules:    Scan3D.CLISpec
+                    Scan3D.CLI.ProbeSpec
   ghc-options:      -threaded
   build-depends:    base
+                  , argv-process
+                  , directory
                   , scan3d-pipeline
                   , hspec >=2.10 && <3
                   , text

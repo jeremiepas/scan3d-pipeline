@@ -17,6 +17,7 @@ in
     hp.ghc
     hp.cabal-install
     pkgs.zlib
+    pkgs.ffmpeg
     pkgs.pkg-config
     pkgs.git
     pkgs.gnutar
