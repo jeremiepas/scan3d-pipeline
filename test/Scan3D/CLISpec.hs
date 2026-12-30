@@ -75,7 +75,15 @@ reconstructSpec = describe "runReconstruct" $ do
       $ \dir -> do
         let stub = dir <> "/bin/colmap"
             work = dir <> "/work"
-        writeFile stub "#!/bin/sh\nexit 0\n"
+        writeFile stub $
+          unlines
+            [ "#!/bin/sh"
+            , "case \"$1\" in"
+            , "  mapper) mkdir -p " <> work <> "/sparse/0; : > " <> work <> "/sparse/0/images.bin ;;"
+            , "  poisson_mesher) mkdir -p " <> work <> "/dense; : > " <> work <> "/dense/meshed-poisson.ply ;;"
+            , "esac"
+            , "exit 0"
+            ]
         getPermissions stub >>= setPermissions stub . setOwnerExecutable True
         oldPath <- getEnv "PATH"
         setEnv "PATH" (dir <> "/bin:" <> oldPath)

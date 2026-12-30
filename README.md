@@ -102,7 +102,10 @@ frames.
 
 Each stage writes a flag file in the working directory, so a retry skips a finished stage: if the
 feature-extraction flag already exists, that stage is not run again. A failed stage fails with an
-error that names the stage and the tool, for example the mapping stage and COLMAP.
+error that names the stage and the tool, for example the mapping stage and COLMAP, followed by the
+last lines of its stderr. Only the frames of the `FrameSet` are read (each must be under the working
+directory); if the frame set or the mapper changes, the results that depend on it are discarded and
+rerun. No time limit is set, since dense reconstruction can take hours.
 
 `scan3d reconstruct WORKDIR` runs the reconstruction, writes the `Reconstruction` and reports the
 mesh path. It needs `colmap` on the `PATH`.
