@@ -68,6 +68,7 @@ test-suite spec
   other-modules:    Scan3D.CLISpec
                     Scan3D.CLI.ProbeSpec
                     Scan3D.FramesSpec
+                    Scan3D.ReconstructSpec
                     Scan3D.ValidationSpec
                     Scan3D.VideoSourceSpec
   ghc-options:      -threaded
