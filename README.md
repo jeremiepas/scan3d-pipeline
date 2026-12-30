@@ -17,9 +17,59 @@ build-depends: scan3d-pipeline ^>=0.1
 
 ## Example
 
+Parse the arguments of the `scan3d` command line, without running anything:
+
 ```haskell
--- TODO: a short example that compiles
+{-# LANGUAGE OverloadedStrings #-}
+
+import qualified Data.Text.IO as T
+import Scan3D.CLI (parseCommand, renderCliError)
+
+main :: IO ()
+main =
+  case parseCommand ["openscad", "work"] of
+    Left err -> T.putStrLn (renderCliError err)
+    Right cmd -> print cmd
 ```
+
+## Command line
+
+The `scan3d` executable runs the pipeline from a shell. It needs `ffprobe` (from FFmpeg) on
+the `PATH`.
+
+```bash
+scan3d probe video.mp4       # print the duration, codec, size, frame rate and rotation
+scan3d frames VIDEO WORKDIR  # extract frames from the video
+scan3d reconstruct WORKDIR   # build a 3D model from the frames
+scan3d clean WORKDIR         # clean the model
+scan3d openscad WORKDIR      # emit parametric OpenSCAD code
+scan3d scan VIDEO WORKDIR    # run the whole chain, in that order
+```
+
+Only `probe` is implemented. The other sub-commands exit with a non-zero status and the message
+"not implemented yet" until their change lands. `scan` probes and validates the video, builds its
+`VideoSource`, then stops at the first stage that is not implemented.
+
+An unknown sub-command fails with an error that names it and lists the valid ones.
+
+### Video probe
+
+`probe` reads a video file with `ffprobe`, called through `System.Process.Argv` (an argument
+vector, never a shell). It returns a `VideoMeta`: the duration, the codec, the width, the
+height, the frame rate and the rotation. It fails with an error that names the path when the
+file is missing, and with an error that names the file and the reason when `ffprobe` cannot
+read it or finds no stream.
+
+### Scan validation
+
+Before a scan starts, `scan` validates the probed video with the default thresholds (2 seconds,
+640x480, on the coded frame before the rotation). It is rejected when it is shorter than
+the minimum duration, narrower or shorter than the minimum resolution, or has no usable
+frame. Each rejection names the field and the value that failed, for example the duration of
+a 0.5 second video checked against a minimum of 2 seconds.
+
+The `VideoSource` record carries the video path, its `VideoMeta` and the working directory
+from one step to the next.
 
 ## Build and test
 

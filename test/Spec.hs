@@ -1,9 +1,10 @@
 module Main (main) where
 
-import Test.Hspec (describe, hspec, it, pendingWith)
+import Scan3D.CLI.ProbeSpec qualified as Probe
+import Scan3D.CLISpec qualified as CLI
+import Scan3D.ValidationSpec qualified as Validation
+import Scan3D.VideoSourceSpec qualified as VideoSource
+import Test.Hspec (hspec)
 
 main :: IO ()
-main = hspec $
-  describe "scan3d-pipeline" $
-    it "has a test suite" $
-      pendingWith "replace this placeholder with the tests of the library"
+main = hspec (CLI.spec >> Probe.spec >> Validation.spec >> VideoSource.spec)
