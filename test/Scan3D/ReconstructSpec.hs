@@ -120,10 +120,17 @@ reconstructedSpec = describe "reconstruct outputs" $ do
       isRight' r1 `shouldBe` True
       r2 <- withCurrentDirectory work (reconstruct Incremental "." (FrameSet [Frame "a.png" 0 1.0] 0))
       isRight' r2 `shouldBe` True
+      TIO.readFile (work ++ "/.scan3d-reconstruct/images.txt") `shouldReturn` "a.png\n"
   it "accepts a relative working directory with a ./ prefix" $
     withStub $ \work _ -> do
       r <- withCurrentDirectory (work ++ "/..") (reconstruct Incremental "./work" (FrameSet [Frame "work/a.png" 0 1.0] 0))
       isRight' r `shouldBe` True
+      TIO.readFile (work ++ "/.scan3d-reconstruct/images.txt") `shouldReturn` "a.png\n"
+  it "lists the frames relative to the directory whichever way it is spelled" $
+    withStub $ \work _ -> do
+      r <- withCurrentDirectory (work ++ "/..") (reconstruct Incremental "work" (FrameSet [Frame "./work/a.png" 0 1.0] 0))
+      isRight' r `shouldBe` True
+      TIO.readFile (work ++ "/.scan3d-reconstruct/images.txt") `shouldReturn` "a.png\n"
   it "clears the markers from the missing output on, so a retry redoes the work" $
     withStub $ \work logf -> do
       _ <- reconstruct Incremental work (oneFrame work)

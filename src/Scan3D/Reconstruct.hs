@@ -274,7 +274,8 @@ reconstruct m dir fset
   where
     markerPath s = dir </> markerDir </> markerName s
     mark s = writeFile (markerPath s) ""
-    rel = makeRelative dir
+    -- Spelled the same way as 'underDir' reads the paths, so @./work@ and @work@ agree.
+    rel p = makeRelative (normalise dir) (normalise p)
     -- Decided on the path relative to the directory, so that @.@ and @..@ are handled: a frame is
     -- under the directory when it is relative to it and never climbs out of it.
     underDir p
