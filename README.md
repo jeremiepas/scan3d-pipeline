@@ -71,6 +71,26 @@ a 0.5 second video checked against a minimum of 2 seconds.
 The `VideoSource` record carries the video path, its `VideoMeta` and the working directory
 from one step to the next.
 
+### Frame extraction
+
+`extractFrames` (module `Scan3D.Frames`) decodes a `VideoSource` at a target rate with
+`ffmpeg`, called through `System.Process.Argv` (an argument vector, never a shell), and writes
+one image per kept frame into the working directory. A 30 fps MP4 decoded at 3 fps gives
+roughly one frame in ten. Each frame carries its index in the source video and a sharpness
+score. It fails with an error that names the source when the video is missing or unreadable.
+
+Each frame is scored by the variance of its Laplacian. A frame is dropped when its score is
+below the sharpness threshold, and when it differs from the last kept frame by less than the
+motion threshold (a near-duplicate). The result is a `FrameSet`: the kept frames, each with its
+path, index and score, and the count of dropped frames (blurred and near-duplicates together).
+The sharpness filter runs first, so a blurred frame never serves as the dedup reference. Both
+thresholds are set through `FramesOptions` (`extractFramesWith`); the defaults are
+`defaultSharpnessThreshold` and `defaultMotionThreshold`. `frames.json` stores the frame paths
+relative to the working directory.
+
+`scan3d frames VIDEO WORKDIR` runs the extraction and reports the kept and dropped counts. It
+needs `ffmpeg` on the `PATH`.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):

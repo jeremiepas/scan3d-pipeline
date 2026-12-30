@@ -8,7 +8,7 @@ module Main (main) where
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runScan)
+import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runFrames, runScan)
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
@@ -27,6 +27,10 @@ main = do
       probe v >>= \case
         Left e -> die' (renderProbeError e)
         Right m -> print m
+    Right (CmdFrames v w) ->
+      runFrames v w >>= \case
+        Left e -> die' e
+        Right report -> TIO.putStrLn report
     Right (CmdScan v w) -> do
       source <- newIORef Nothing
       runScan (runStage source v w) >>= \case
