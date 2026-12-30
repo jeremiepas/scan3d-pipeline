@@ -72,6 +72,7 @@ test-suite spec
   other-modules:    Scan3D.CLISpec
                     Scan3D.CLI.ProbeSpec
                     Scan3D.FramesSpec
+                    Scan3D.Mesh.ScaleSpec
                     Scan3D.MeshSpec
                     Scan3D.ReconstructSpec
                     Scan3D.ValidationSpec
