@@ -20,6 +20,8 @@ build-type:         Simple
 tested-with:        GHC ==9.8.4 || ==9.10.3 || ==9.12.2
 extra-doc-files:    README.md
                     CHANGELOG.md
+extra-source-files: test/fixtures/*.ply
+                    tools/*.py
 
 source-repository head
   type:     git
@@ -70,6 +72,7 @@ test-suite spec
   other-modules:    Scan3D.CLISpec
                     Scan3D.CLI.ProbeSpec
                     Scan3D.FramesSpec
+                    Scan3D.MeshSpec
                     Scan3D.ReconstructSpec
                     Scan3D.ValidationSpec
                     Scan3D.VideoSourceSpec
