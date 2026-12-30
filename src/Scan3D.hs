@@ -11,6 +11,11 @@
 -- (called through an argument vector, never a shell), "Scan3D.Validation"
 -- checks that a video can produce a scan, and "Scan3D.VideoSource" carries
 -- the probed video from one step to the next.
+--
+-- Frame extraction (@Scan3D.Frames@) decodes a 'Scan3D.VideoSource.VideoSource'
+-- at a target rate with @ffmpeg@, scores each frame by the variance of its
+-- Laplacian, and drops the blurred frames and the near-duplicates of the last
+-- kept frame. The result reports the kept frames and the count dropped.
 module Scan3D
   (
   ) where

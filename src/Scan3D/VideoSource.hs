@@ -5,6 +5,8 @@
 -- | The entry of the pipeline: a probed video, with the directory where the stages write.
 --
 -- A 'VideoSource' is written as JSON, so that a stage can hand it to the next one.
+-- Frame extraction takes a 'VideoSource' as its input: it decodes the video at 'vsPath'
+-- and writes the frames into 'vsWorkDir'.
 module Scan3D.VideoSource
   ( VideoSource (..)
   , decodeVideoSource
