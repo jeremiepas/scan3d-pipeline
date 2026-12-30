@@ -111,6 +111,11 @@ spec = describe "extractFrames" $ do
     map (sourceIndex 30 7) [1, 2, 3] `shouldBe` [4, 9, 13]
     map (sourceIndex 30 30) [0, 1, 29] `shouldBe` [0, 1, 29]
     sourceIndex 30 0 5 `shouldBe` 0
+  it "counts the decoded frames of a short source as the Lean model does" $ do
+    -- decodedCount N s r = ⌈(2N − 1)·r / 2s⌉ (Index.lean): 2.5 ties up into frame 3, absent from 3 frames.
+    length (takeWhile (< 3) (sourceIndexes 10 4)) `shouldBe` 1
+    length (takeWhile (< 300) (sourceIndexes 30 3)) `shouldBe` 30
+    length (takeWhile (< 300) (sourceIndexes 30 7)) `shouldBe` 70
   describe "sharpFilter" $ do
     let fr i s = Frame ("f" <> show i) i s
     it "keeps an empty list" $ sharpFilter 10 [] `shouldBe` ([], 0)
