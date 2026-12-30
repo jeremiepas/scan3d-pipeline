@@ -7,17 +7,23 @@ module Scan3D.CLISpec (spec) where
 
 import Control.Exception (bracket)
 import Data.IORef (modifyIORef, newIORef, readIORef)
+import Data.List (isSuffixOf)
 import Data.Text qualified as T
 import Scan3D.CLI
-import Scan3D.Frames (FrameSet (..), readFrameSet)
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import Scan3D.Frames (Frame (..), FrameSet (..), readFrameSet, writeFrameSet)
+import Scan3D.Reconstruct (Reconstruction (..), readReconstruction)
+import System.Directory
+  ( createDirectoryIfMissing, getPermissions, getTemporaryDirectory, removeDirectoryRecursive
+  , setOwnerExecutable, setPermissions
+  )
+import System.Environment (getEnv, setEnv)
 import System.Process (getCurrentPid)
 import System.Process.Argv (End (..), Result (..), run)
 import Test.Hspec
 
 -- | The scenarios of the requirement "Sub-command dispatch".
 spec :: Spec
-spec = parseSpec >> scanSpec >> framesSpec
+spec = parseSpec >> scanSpec >> framesSpec >> reconstructSpec
 
 -- | The @frames@ sub-command: it writes the frame set and reports the kept and dropped counts.
 framesSpec :: Spec
@@ -50,6 +56,41 @@ framesSpec = describe "runFrames" $ do
   it "fails naming a missing video" $ scratch "missing" $ \dir -> do
     r <- runFrames (dir <> "/absent.mp4") (dir <> "/work")
     either id (const "") r `shouldSatisfy` T.isInfixOf (T.pack (dir <> "/absent.mp4"))
+
+-- | The @reconstruct@ sub-command, with a stub @colmap@ first on @PATH@: it writes the
+-- reconstruction and reports the mesh path.
+reconstructSpec :: Spec
+reconstructSpec = describe "runReconstruct" $ do
+  it "writes the reconstruction and reports the mesh path" $
+    bracket
+      ( do
+          tmp <- getTemporaryDirectory
+          pid <- getCurrentPid
+          let d = tmp <> "/scan3d-cli-reconstruct-" <> show pid
+          createDirectoryIfMissing True (d <> "/bin")
+          createDirectoryIfMissing True (d <> "/work")
+          pure d
+      )
+      removeDirectoryRecursive
+      $ \dir -> do
+        let stub = dir <> "/bin/colmap"
+            work = dir <> "/work"
+        writeFile stub "#!/bin/sh\nexit 0\n"
+        getPermissions stub >>= setPermissions stub . setOwnerExecutable True
+        oldPath <- getEnv "PATH"
+        setEnv "PATH" (dir <> "/bin:" <> oldPath)
+        _ <- writeFrameSet work (FrameSet [Frame "a.png" 0 1.0] 0)
+        r <- runReconstruct work
+        setEnv "PATH" oldPath
+        readReconstruction work >>= \case
+          Left e -> expectationFailure e
+          Right rec' -> do
+            r `shouldBe` Right ("mesh: " <> T.pack (reconMesh rec') <> "; reconstruction written to " <> T.pack (work <> "/reconstruction.json"))
+            reconMesh rec' `shouldSatisfy` ("meshed-poisson.ply" `isSuffixOf`)
+  it "fails naming a missing frame set" $ do
+    tmp <- getTemporaryDirectory
+    r <- runReconstruct (tmp <> "/scan3d-cli-no-such-dir")
+    either id (const "") r `shouldSatisfy` T.isInfixOf "frame set"
 
 -- | The requirement "scan MUST run the full chain in order".
 scanSpec :: Spec

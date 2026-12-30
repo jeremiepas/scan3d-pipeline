@@ -14,12 +14,14 @@ module Scan3D.CLI
   , runScan
   , framesRate
   , runFrames
+  , runReconstruct
   ) where
 
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (probe, renderProbeError)
-import Scan3D.Frames (FrameSet (..), extractFrames, renderFramesError, writeFrameSet)
+import Scan3D.Frames (FrameSet (..), extractFrames, readFrameSet, renderFramesError, writeFrameSet)
+import Scan3D.Reconstruct (Mapper (..), Reconstruction (..), reconstruct, renderReconstructError, writeReconstruction)
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
 
@@ -118,3 +120,17 @@ runFrames video dir =
                 <> "; frame set written to " <> T.pack file
   where
     count = T.pack . show
+
+-- | The @reconstruct@ sub-command: read the frame set of the working directory, run the SfM stages
+-- with the incremental mapper, write the reconstruction there and report the mesh path. Returns the
+-- report, or the error text (a missing frame set or the failed stage).
+runReconstruct :: FilePath -> IO (Either Text Text)
+runReconstruct dir =
+  readFrameSet dir >>= \case
+    Left e -> pure (Left ("cannot read the frame set in " <> T.pack dir <> ": " <> T.pack e))
+    Right set ->
+      reconstruct Incremental dir set >>= \case
+        Left e -> pure (Left (renderReconstructError e))
+        Right r -> do
+          file <- writeReconstruction dir r
+          pure . Right $ "mesh: " <> T.pack (reconMesh r) <> "; reconstruction written to " <> T.pack file
