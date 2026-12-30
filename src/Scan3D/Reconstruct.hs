@@ -21,14 +21,18 @@ module Scan3D.Reconstruct
   , describeStageFailure
   , renderReconstructError
   , reconstruct
+  , reconstructionFile
+  , writeReconstruction
+  , readReconstruction
   ) where
 
 import Control.Monad (filterM, foldM)
+import Data.Aeson (FromJSON (..), ToJSON (..), eitherDecodeFileStrict, encodeFile, object, withObject, (.:), (.=))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.Frames (FrameSet (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.FilePath ((</>))
+import System.FilePath (makeRelative, (</>))
 import System.Process.Argv (End (..), Result (..), StartError, describeStartError, run)
 
 -- | One SfM stage of the COLMAP pipeline.
@@ -63,6 +67,38 @@ data Reconstruction = Reconstruction
   -- ^ The camera poses, @sparse/0/images.bin@.
   }
   deriving stock (Eq, Show)
+
+instance ToJSON Reconstruction where
+  toJSON (Reconstruction m s p) = object ["mesh" .= m, "sparse" .= s, "poses" .= p]
+
+instance FromJSON Reconstruction where
+  parseJSON = withObject "Reconstruction" $ \o -> Reconstruction <$> o .: "mesh" <*> o .: "sparse" <*> o .: "poses"
+
+-- | The name of the file that holds a 'Reconstruction', in the working directory.
+reconstructionFile :: FilePath
+reconstructionFile = "reconstruction.json"
+
+-- | Write a 'Reconstruction' as JSON to @reconstruction.json@ in the given working directory.
+-- Returns the path of the file written. The paths are stored relative to the working directory,
+-- so the file stays valid whatever the directory the reader runs from.
+writeReconstruction :: FilePath -> Reconstruction -> IO FilePath
+writeReconstruction dir (Reconstruction m s p) = do
+  let file = dir </> reconstructionFile
+      rel = makeRelative dir
+  createDirectoryIfMissing True dir
+  encodeFile file (Reconstruction (rel m) (rel s) (rel p))
+  pure file
+
+-- | Read the 'Reconstruction' written by 'writeReconstruction' from the given working directory.
+-- A missing or malformed file is a @Left@ carrying the reason. The paths are resolved against the
+-- working directory.
+readReconstruction :: FilePath -> IO (Either String Reconstruction)
+readReconstruction dir = do
+  let file = dir </> reconstructionFile
+  exists <- doesFileExist file
+  if exists
+    then fmap (\(Reconstruction m s p) -> Reconstruction (dir </> m) (dir </> s) (dir </> p)) <$> eitherDecodeFileStrict file
+    else pure (Left ("no reconstruction: " <> file))
 
 -- | Why a stage command failed; mirrors 'End' and 'StartError' of "System.Process.Argv".
 data Cause

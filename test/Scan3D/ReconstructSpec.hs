@@ -95,7 +95,20 @@ subcommands m s = [c | (_ : c : _) <- stageCommands m "/w" s]
 
 -- | The stage command table.
 spec :: Spec
-spec = idempotenceSpec >> stageCommandsSpec
+spec = idempotenceSpec >> stageCommandsSpec >> recordSpec
+
+-- | The 'Reconstruction' record and its writer.
+recordSpec :: Spec
+recordSpec = describe "Reconstruction record" $ do
+  it "round-trips through writeReconstruction and readReconstruction" $
+    withStub $ \work _ -> do
+      Right r <- reconstruct Incremental work oneFrame
+      file <- writeReconstruction work r
+      doesFileExist file `shouldReturn` True
+      readReconstruction work `shouldReturn` Right r
+  it "reports a missing file" $
+    withStub $ \work _ ->
+      readReconstruction work >>= (`shouldSatisfy` either (const True) (const False))
 
 -- | The stage command table.
 stageCommandsSpec :: Spec
