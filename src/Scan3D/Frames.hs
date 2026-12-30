@@ -19,8 +19,12 @@ module Scan3D.Frames
   , sourceIndex
   , laplacianVariance
   , parsePgm
+  , frameSetFile
+  , writeFrameSet
+  , readFrameSet
   ) where
 
+import Data.Aeson (FromJSON (..), ToJSON (..), eitherDecodeFileStrict, encodeFile, object, withObject, (.:), (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.ByteString.Char8 qualified as BC
@@ -53,6 +57,38 @@ data FrameSet = FrameSet
   -- ^ The number of frames dropped.
   }
   deriving stock (Eq, Show)
+
+instance ToJSON Frame where
+  toJSON (Frame p i s) = object ["path" .= p, "index" .= i, "score" .= s]
+
+instance FromJSON Frame where
+  parseJSON = withObject "Frame" $ \o -> Frame <$> o .: "path" <*> o .: "index" <*> o .: "score"
+
+instance ToJSON FrameSet where
+  toJSON (FrameSet fs d) = object ["frames" .= fs, "dropped" .= d]
+
+instance FromJSON FrameSet where
+  parseJSON = withObject "FrameSet" $ \o -> FrameSet <$> o .: "frames" <*> o .: "dropped"
+
+-- | The name of the file that holds a 'FrameSet', in the working directory.
+frameSetFile :: FilePath
+frameSetFile = "frames.json"
+
+-- | Write a 'FrameSet' as JSON to @frames.json@ in the given working directory. Returns the path
+-- of the file written.
+writeFrameSet :: FilePath -> FrameSet -> IO FilePath
+writeFrameSet dir fs = do
+  let file = dir </> frameSetFile
+  encodeFile file fs
+  pure file
+
+-- | Read the 'FrameSet' written by 'writeFrameSet' from the given working directory. A missing or
+-- malformed file is a @Left@ carrying the reason.
+readFrameSet :: FilePath -> IO (Either String FrameSet)
+readFrameSet dir = do
+  let file = dir </> frameSetFile
+  exists <- doesFileExist file
+  if exists then eitherDecodeFileStrict file else pure (Left ("no frame set: " <> file))
 
 -- | Why an extraction failed. Every case carries the path of the source.
 data FramesError

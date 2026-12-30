@@ -61,6 +61,13 @@ spec = describe "extractFrames" $ do
       Left e -> renderFramesError e `shouldSatisfy` T.isInfixOf (T.pack file)
       Right _ -> expectationFailure "expected a failure"
 
+  it "round-trips a frame set through the working directory" $ withScratch $ \dir -> do
+    let set = FrameSet [Frame (dir <> "/frame_000000.pgm") 0 12.5, Frame (dir <> "/frame_000001.pgm") 10 0.1] 3
+    file <- writeFrameSet dir set
+    doesFileExist file `shouldReturn` True
+    readFrameSet dir `shouldReturn` Right set
+  it "reports a missing frame set" $ withScratch $ \dir ->
+    readFrameSet dir >>= (`shouldSatisfy` either (const True) (const False))
   it "maps decoded frames to source indexes" $ do
     map (sourceIndex 30 3) [0, 1, 29] `shouldBe` [0, 10, 290]
     map (sourceIndex 25 3) [1, 2] `shouldBe` [8, 16]
