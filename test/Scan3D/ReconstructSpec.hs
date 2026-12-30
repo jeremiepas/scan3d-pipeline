@@ -3,6 +3,7 @@ module Scan3D.ReconstructSpec (spec) where
 
 import Control.Exception (bracket)
 import Control.Monad (forM_)
+import Data.ByteString qualified as B
 import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -319,6 +320,31 @@ stageCommandsSpec = describe "stageCommands" $ do
     mapM_ (\s -> stageCommands Global "/w" s `shouldBe` stageCommands Incremental "/w" s) (filter (/= Mapping) allStages)
   it "restricts feature extraction to the image list" $
     concat (stageCommands Incremental "/w" FeatureExtraction) `shouldContain` ["--image_list_path"]
+  it "picks the sparse model with the most registered images, the lowest number on a tie" $ do
+    bestModel [("0", 2), ("1", 32)] `shouldBe` Just "1"
+    bestModel [("0", 32), ("1", 32)] `shouldBe` Just "0"
+    bestModel [("10", 5), ("2", 5), (".swap", 99)] `shouldBe` Just "2"
+    bestModel [] `shouldBe` Nothing
+  it "moves the largest sparse model to sparse/0, swapping it with the model that was there" $ do
+    tmp <- getTemporaryDirectory
+    pid <- getCurrentPid
+    let sparse = tmp ++ "/scan3d-promote-" ++ show pid
+        model :: String -> Int -> IO ()
+        model n count = do
+          createDirectoryIfMissing True (sparse ++ "/" ++ n)
+          B.writeFile (sparse ++ "/" ++ n ++ "/images.bin") (B.pack (fromIntegral count : replicate 7 0) <> "rest")
+    bracket (removePathForcibly sparse >> pure sparse) removePathForcibly $ \_ -> do
+      model "0" 2
+      model "1" 32
+      modelImageCount (sparse ++ "/1") `shouldReturn` 32
+      promoteLargestModel sparse
+      modelImageCount (sparse ++ "/0") `shouldReturn` 32
+      modelImageCount (sparse ++ "/1") `shouldReturn` 2
+      promoteLargestModel sparse
+      modelImageCount (sparse ++ "/0") `shouldReturn` 32
+  it "runs SIFT extraction and matching on the CPU, which needs no display" $ do
+    concat (stageCommands Incremental "/w" FeatureExtraction) `shouldContain` ["--FeatureExtraction.use_gpu", "0"]
+    concat (stageCommands Incremental "/w" Matching) `shouldContain` ["--FeatureMatching.use_gpu", "0"]
   it "names a distinct marker per stage" $ do
     let names = map markerName allStages
     length names `shouldBe` 6
