@@ -8,7 +8,7 @@ module Main (main) where
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runFrames, runScan)
+import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runFrames, runReconstruct, runScan)
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
@@ -16,8 +16,9 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (stderr)
 
--- | Parse the sub-command and run it. @probe@ is real, and @scan@ probes and validates the video;
--- the other stages are delivered by later changes and fail with \"not implemented yet\" until then.
+-- | Parse the sub-command and run it. @probe@, @frames@ and @reconstruct@ are real, and @scan@ probes and validates
+-- the video; the other stages are delivered by later changes and fail with \"not implemented yet\"
+-- until then.
 main :: IO ()
 main = do
   args <- getArgs
@@ -29,6 +30,10 @@ main = do
         Right m -> print m
     Right (CmdFrames v w) ->
       runFrames v w >>= \case
+        Left e -> die' e
+        Right report -> TIO.putStrLn report
+    Right (CmdReconstruct w) ->
+      runReconstruct w >>= \case
         Left e -> die' e
         Right report -> TIO.putStrLn report
     Right (CmdScan v w) -> do

@@ -16,6 +16,15 @@
 -- at a target rate with @ffmpeg@, scores each frame by the variance of its
 -- Laplacian, and drops the blurred frames and the near-duplicates of the last
 -- kept frame. The result reports the kept frames and the count dropped.
+--
+-- Reconstruction (@Scan3D.Reconstruct@) turns a 'Scan3D.Frames.FrameSet' into a
+-- @Reconstruction@ by shelling COLMAP, or GLOMAP for the mapping stage, through
+-- an argument vector (never a shell). It runs the stages in order: feature
+-- extraction, matching, incremental mapping, undistortion, dense reconstruction
+-- and meshing. Each stage writes a flag file in the working directory, so a
+-- retry skips a finished stage. A failed stage fails with an error that names
+-- the stage and the tool. The @Reconstruction@ names a mesh, a sparse point
+-- cloud and the camera poses.
 module Scan3D
   (
   ) where

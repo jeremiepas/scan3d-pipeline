@@ -18,6 +18,7 @@ in
     hp.cabal-install
     pkgs.zlib
     pkgs.ffmpeg
+    pkgs.colmap
     pkgs.pkg-config
     pkgs.git
     pkgs.gnutar
