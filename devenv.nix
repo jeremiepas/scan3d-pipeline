@@ -19,6 +19,7 @@ in
     pkgs.zlib
     pkgs.ffmpeg
     pkgs.colmap
+    (pkgs.python3.withPackages (ps: [ ps.opencv4 ps.pymeshlab ]))
     pkgs.pkg-config
     pkgs.git
     pkgs.gnutar

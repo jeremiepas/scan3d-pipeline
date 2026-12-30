@@ -40,6 +40,8 @@ library
                     Scan3D.CLI
                     Scan3D.CLI.Probe
                     Scan3D.Frames
+                    Scan3D.Mesh
+                    Scan3D.Mesh.Scale
                     Scan3D.Reconstruct
                     Scan3D.Validation
                     Scan3D.VideoSource
@@ -77,7 +79,9 @@ test-suite spec
                   , argv-process
                   , bytestring
                   , directory
+                  , filepath
                   , process
                   , scan3d-pipeline
                   , hspec >=2.10 && <3
+                  , temporary
                   , text
