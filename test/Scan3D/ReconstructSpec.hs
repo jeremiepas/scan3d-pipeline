@@ -11,7 +11,7 @@ import Scan3D.Frames (Frame (..), FrameSet (..))
 import Scan3D.Reconstruct
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, getTemporaryDirectory
-  , removePathForcibly, setOwnerExecutable, setPermissions
+  , removePathForcibly, setOwnerExecutable, setPermissions, withCurrentDirectory
   )
 import System.Environment (getEnv, setEnv, unsetEnv)
 import System.Process (getCurrentPid)
@@ -108,6 +108,39 @@ reconstructedSpec = describe "reconstruct outputs" $ do
       reconstruct Incremental work (FrameSet [Frame "a.png" 0 1.0] 0)
         `shouldReturn` Left (FrameOutsideDir "a.png")
       seen logf `shouldReturn` []
+  it "refuses a frame that climbs out of the working directory" $
+    withStub $ \work logf -> do
+      let bad = work ++ "/../elsewhere/a.png"
+      reconstruct Incremental work (FrameSet [Frame bad 0 1.0] 0)
+        `shouldReturn` Left (FrameOutsideDir bad)
+      seen logf `shouldReturn` []
+  it "accepts the working directory given as . with frames named as readFrameSet names them" $
+    withStub $ \work _ -> do
+      r1 <- withCurrentDirectory work (reconstruct Incremental "." (FrameSet [Frame "./a.png" 0 1.0] 0))
+      isRight' r1 `shouldBe` True
+      r2 <- withCurrentDirectory work (reconstruct Incremental "." (FrameSet [Frame "a.png" 0 1.0] 0))
+      isRight' r2 `shouldBe` True
+  it "accepts a relative working directory with a ./ prefix" $
+    withStub $ \work _ -> do
+      r <- withCurrentDirectory (work ++ "/..") (reconstruct Incremental "./work" (FrameSet [Frame "work/a.png" 0 1.0] 0))
+      isRight' r `shouldBe` True
+  it "clears the markers from the missing output on, so a retry redoes the work" $
+    withStub $ \work logf -> do
+      _ <- reconstruct Incremental work (oneFrame work)
+      removePathForcibly (work ++ "/sparse/0/images.bin")
+      _ <- reconstruct Incremental work (oneFrame work)
+      doesFileExist (markerAt work FeatureExtraction) `shouldReturn` True
+      forM_ [Mapping ..] $ \s -> doesFileExist (markerAt work s) `shouldReturn` False
+      writeFile logf ""
+      Right _ <- reconstruct Incremental work (oneFrame work)
+      seen logf `shouldReturn` ["mapper", "image_undistorter", "patch_match_stereo", "stereo_fusion", "poisson_mesher"]
+  it "goes back to undistortion when the dense directory is missing" $
+    withStub $ \work _ -> do
+      _ <- reconstruct Incremental work (oneFrame work)
+      removePathForcibly (work ++ "/dense")
+      _ <- reconstruct Incremental work (oneFrame work)
+      doesFileExist (markerAt work Mapping) `shouldReturn` True
+      doesFileExist (markerAt work Undistortion) `shouldReturn` False
   it "lists only the frames of the set for feature extraction" $
     withStub $ \work _ -> do
       _ <- reconstruct Incremental work (oneFrame work)

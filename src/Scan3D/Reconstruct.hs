@@ -29,12 +29,11 @@ module Scan3D.Reconstruct
 import Control.Monad (filterM, foldM, when)
 import Data.Aeson (FromJSON (..), ToJSON (..), eitherDecodeFileStrict, encodeFile, object, withObject, (.:), (.=))
 import Data.Text (Text)
-import Data.List (isPrefixOf)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Scan3D.Frames (Frame (..), FrameSet (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removePathForcibly)
-import System.FilePath (addTrailingPathSeparator, makeRelative, normalise, (</>))
+import System.FilePath (isRelative, makeRelative, normalise, splitDirectories, (</>))
 import System.Process.Argv (End (..), Result (..), StartError, describeStartError, run)
 
 -- | One SfM stage of the COLMAP pipeline.
@@ -235,7 +234,9 @@ renderReconstructError = \case
 -- the stage and the tool; a retry resumes there. When the frame set differs from the one of the
 -- earlier run, every earlier result is discarded; when the mapper differs, the results from the
 -- mapping stage on are. Once all stages are done, the three outputs are checked, and a missing one
--- is a 'MissingOutput'. Returns the paths of the mesh, the sparse model and the camera poses.
+-- is a 'MissingOutput'; the markers from the stage that should have written it on are then removed,
+-- so a retry redoes that work. The @Dense@ stage runs two commands under one marker: a retry after
+-- a failed fusion runs the stereo matching again. Returns the paths of the mesh, the sparse model and the camera poses.
 --
 -- No time limit is set: dense reconstruction can take hours. The output of COLMAP is collected in
 -- memory (only the tail of stderr is kept in a failure), and it is verbose on long runs.
@@ -261,14 +262,27 @@ reconstruct m dir fset
                   , reconPoses = dir </> "sparse" </> "0" </> "images.bin"
                   }
           missing <- filterM (fmap not . exists . snd) [(Meshing, reconMesh r), (Mapping, reconSparse r), (Mapping, reconPoses r)]
-          pure $ case missing of
-            (s, p) : _ -> Left (MissingOutput s p)
-            [] -> Right r
+          case missing of
+            (s, p) : _ -> do
+              -- Forget the stage that should have produced the output, so a retry redoes it; the
+              -- dense stages need their directory, so a missing one goes back to undistortion.
+              denseThere <- doesDirectoryExist (dir </> "dense")
+              let from = if s == Meshing && not denseThere then Undistortion else s
+              discard [from ..] []
+              pure (Left (MissingOutput s p))
+            [] -> pure (Right r)
   where
     markerPath s = dir </> markerDir </> markerName s
     mark s = writeFile (markerPath s) ""
     rel = makeRelative dir
-    underDir p = addTrailingPathSeparator (normalise dir) `isPrefixOf` normalise p
+    -- Decided on the path relative to the directory, so that @.@ and @..@ are handled: a frame is
+    -- under the directory when it is relative to it and never climbs out of it.
+    underDir p
+      | normalise dir == "." = isRelative p && stays p
+      | otherwise = let r = makeRelative (normalise dir) (normalise p) in r /= normalise p && isRelative r && stays r
+    stays q = ".." `notElem` splitDirectories q
+    -- The fingerprint covers the names, indices and scores of the frames, not the content of the
+    -- images; the scores change when the video does, which is all that is relied on.
     inputKey = T.pack (show [(rel (framePath f), frameIndex f, frameScore f) | f <- fsFrames fset])
     -- A directory is an output as much as a file.
     exists p = (||) <$> doesFileExist p <*> doesDirectoryExist p

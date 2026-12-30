@@ -16,8 +16,9 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (stderr)
 
--- | Parse the sub-command and run it. @probe@, @frames@ and @reconstruct@ are real, and @scan@ probes and validates the video;
--- the other stages are delivered by later changes and fail with \"not implemented yet\" until then.
+-- | Parse the sub-command and run it. @probe@, @frames@ and @reconstruct@ are real, and @scan@ probes and validates
+-- the video; the other stages are delivered by later changes and fail with \"not implemented yet\"
+-- until then.
 main :: IO ()
 main = do
   args <- getArgs

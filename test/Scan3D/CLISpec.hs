@@ -85,11 +85,12 @@ reconstructSpec = describe "runReconstruct" $ do
             , "exit 0"
             ]
         getPermissions stub >>= setPermissions stub . setOwnerExecutable True
-        oldPath <- getEnv "PATH"
-        setEnv "PATH" (dir <> "/bin:" <> oldPath)
         _ <- writeFrameSet work (FrameSet [Frame "a.png" 0 1.0] 0)
-        r <- runReconstruct work
-        setEnv "PATH" oldPath
+        r <-
+          bracket
+            (getEnv "PATH" >>= \old -> setEnv "PATH" (dir <> "/bin:" <> old) >> pure old)
+            (setEnv "PATH")
+            (const (runReconstruct work))
         readReconstruction work >>= \case
           Left e -> expectationFailure e
           Right rec' -> do
