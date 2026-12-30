@@ -30,7 +30,9 @@ data Command
   = CmdProbe FilePath
   | CmdFrames FilePath FilePath
   | CmdReconstruct FilePath
-  | CmdClean FilePath
+  | -- | @clean WORKDIR@: clean the reconstructed mesh of the working directory (decimate, orient,
+    -- close, rescale to metres).
+    CmdClean FilePath
   | CmdOpenScad FilePath
   | CmdScan FilePath FilePath
   deriving stock (Eq, Show)

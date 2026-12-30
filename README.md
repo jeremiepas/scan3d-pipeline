@@ -110,6 +110,24 @@ rerun. No time limit is set, since dense reconstruction can take hours.
 `scan3d reconstruct WORKDIR` runs the reconstruction, writes the `Reconstruction` and reports the
 mesh path. It needs `colmap` on the `PATH`.
 
+### Mesh cleaning
+
+`cleanMesh` (module `Scan3D.Mesh`) turns a `Reconstruction` into a `CleanedMesh` through a
+delegated mesh tool (a PyMeshLab script), run through `System.Process.Argv` (an argument vector,
+never a shell). It decimates the mesh, orients its faces coherently, closes its holes and rescales
+it. For example, a noisy mesh with a hole comes out decimated, oriented and watertight. The
+`CleanedMesh` carries the mesh path, the scale factor and the unit.
+
+The metric scale (module `Scan3D.Mesh.Scale`) comes from an ArUco marker of a known size, for
+example 100 mm, detected in the frames with OpenCV. The camera poses place the four corners of the
+marker in the mesh units, and the factor that makes the marker side equal to its real size turns
+the mesh units into metres. When no ArUco marker is detected in the frames, `cleanMesh` fails with
+an error that names the missing ArUco marker, and no `CleanedMesh` is written.
+
+`scan3d clean WORKDIR` runs the cleaning, writes the `CleanedMesh` to `cleaned-mesh.txt` in the
+working directory and reports the scale. It needs `colmap` and a Python 3 with `opencv` (ArUco) and
+`pymeshlab` on the `PATH`.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):
