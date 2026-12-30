@@ -81,6 +81,58 @@ spec = describe "extractFrames" $ do
   it "computes the exact variance of the Laplacian" $
     -- 4x3 grid, one bright pixel at (1,1): the interior laplacians are 400 and -100.
     laplacianVariance 4 3 (B.pack [0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0]) `shouldBe` 62500
+  describe "dedupBy" $ do
+    let dist a b = abs (a - b) :: Double
+    it "keeps an empty list and a single item" $ do
+      dedupBy dist 1 [] `shouldBe` ([] :: [Double], 0)
+      dedupBy dist 1 [5] `shouldBe` ([5], 0)
+    it "drops a near-duplicate of the last kept frame" $
+      dedupBy dist 1 [0, 0.5, 3] `shouldBe` ([0, 3], 1)
+    it "compares with the last kept frame, not the previous one" $
+      dedupBy dist 1 [0, 0.5, 1, 1.5, 2] `shouldBe` ([0, 1, 2], 2)
+    it "keeps everything with a zero threshold" $
+      dedupBy dist 0 [1, 1, 1] `shouldBe` ([1, 1, 1], 0)
+    it "is idempotent" $ do
+      let (k, _) = dedupBy dist 1 [0, 0.4, 1, 1.2, 2.5, 2.6]
+      dedupBy dist 1 k `shouldBe` (k, 0)
+  it "measures the mean absolute difference of two grids" $ do
+    frameDistance (B.pack [0, 10]) (B.pack [10, 30]) `shouldBe` 15
+    frameDistance B.empty B.empty `shouldBe` 0
+  it "keeps fewer, distinct frames of a slow pan than of a fast pan" $ withScratch $ \dir -> do
+    let slowDir = dir <> "/slow"
+        fastDir = dir <> "/fast"
+    createDirectoryIfMissing True slowDir
+    createDirectoryIfMissing True fastDir
+    panFixture (slowDir <> "/v.mp4") 1
+    panFixture (fastDir <> "/v.mp4") 100
+    slow <- extractFrames 3 (sourceOf (slowDir <> "/v.mp4") slowDir)
+    fast <- extractFrames 3 (sourceOf (fastDir <> "/v.mp4") fastDir)
+    case (slow, fast) of
+      (Right (FrameSet sf sd), Right (FrameSet ff fd)) -> do
+        length sf `shouldSatisfy` (< length ff)
+        length sf + sd `shouldSatisfy` (>= 29)
+        length ff + fd `shouldSatisfy` (>= 29)
+        sd `shouldSatisfy` (> 0)
+        imgs <- mapM (B.readFile . framePath) sf
+        let px = map (either (const B.empty) (\(_, _, p) -> p) . parsePgm) imgs
+        mapM_ (\(a, b) -> frameDistance a b `shouldSatisfy` (>= defaultMotionThreshold)) (zip px (drop 1 px))
+        mapM_ (\f -> doesFileExist (framePath f) >>= (`shouldBe` True)) sf
+      _ -> expectationFailure "expected two frame sets"
+
+-- | Generate a 10 s MP4 of a test pattern panning at the given speed, in pixels per second.
+panFixture :: FilePath -> Int -> IO ()
+panFixture file speed = do
+  let still = file <> ".png"
+  pic <-
+    run ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1280x360:rate=1", "-frames:v", "1", T.pack still]
+  fmap resultEnd pic `shouldBe` Right (Exited 0)
+  made <-
+    run
+      [ "ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", T.pack still, "-t", "10"
+      , "-vf", "crop=640:360:x='t*" <> T.pack (show speed) <> "':y=0"
+      , "-c:v", "mpeg4", "-pix_fmt", "yuv420p", T.pack file
+      ]
+  fmap resultEnd made `shouldBe` Right (Exited 0)
 
 -- | A black and light checkerboard, row-major.
 checkerboard :: Int -> Int -> B.ByteString

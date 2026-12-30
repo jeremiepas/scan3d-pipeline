@@ -11,6 +11,10 @@ module Scan3D.Frames
   , FramesError (..)
   , frameWidth
   , extractFrames
+  , extractFramesWith
+  , defaultMotionThreshold
+  , frameDistance
+  , dedupBy
   , renderFramesError
   , sourceIndex
   , laplacianVariance
@@ -115,12 +119,42 @@ parsePgm bs = do
        in if B.null t then Left "truncated PGM header" else Right (t, r)
     num t = if BC.all isDigit t then Right (read (BC.unpack t)) else Left "bad PGM header"
 
+-- | The default minimum distance, in 'frameDistance' units, between a frame and the last kept one.
+defaultMotionThreshold :: Double
+defaultMotionThreshold = 1
+
+-- | The mean absolute difference of two grids of luma values, in grey levels (0 to 255). Only the
+-- common prefix of the two grids is compared; two empty grids are at distance 0.
+frameDistance :: ByteString -> ByteString -> Double
+frameDistance a b
+  | n == 0 = 0
+  | otherwise = fromIntegral total / fromIntegral n
+  where
+    n = min (B.length a) (B.length b)
+    total = foldl' (+) 0 (B.zipWith (\x y -> abs (fromIntegral x - fromIntegral y)) a b) :: Int
+
+-- | Drop every item that is closer than the threshold to the last /kept/ item (not to the previous
+-- input). The first item is always kept. Returns the kept items, in order, and the number dropped.
+dedupBy :: (a -> a -> Double) -> Double -> [a] -> ([a], Int)
+dedupBy _ _ [] = ([], 0)
+dedupBy dist m (x : xs) = go x xs [x] 0
+  where
+    go _ [] acc d = (reverse acc, d)
+    go lastKept (y : ys) acc d
+      | dist lastKept y >= m = go y ys (y : acc) d
+      | otherwise = go lastKept ys acc (d + 1)
+
+-- | 'extractFramesWith' with 'defaultMotionThreshold'.
+extractFrames :: Double -> VideoSource -> IO (Either FramesError FrameSet)
+extractFrames = extractFramesWith defaultMotionThreshold
+
 -- | Decode a video at a target rate, in frames per second (10 minutes at most).
 -- The frames are written into 'vsWorkDir' (any earlier @frame_*.pgm@ there is removed first).
--- The result keeps every decoded frame; it fails with an error naming the source when the video
--- is missing or cannot be decoded.
-extractFrames :: Double -> VideoSource -> IO (Either FramesError FrameSet)
-extractFrames rate src = do
+-- A frame whose distance to the last kept frame is below the motion threshold (the first
+-- argument) is dropped, its file is removed and it counts in 'fsDropped'. It fails with an error
+-- naming the source when the video is missing or cannot be decoded.
+extractFramesWith :: Double -> Double -> VideoSource -> IO (Either FramesError FrameSet)
+extractFramesWith motion rate src = do
   let path = vsPath src
       dir = vsWorkDir src
   exists <- doesFileExist path
@@ -148,9 +182,13 @@ extractFrames rate src = do
           | otherwise -> do
               files <- sort . filter isFrameFile <$> listDirectory dir
               scored <- mapM (readFrame dir) (zip [0 ..] files)
-              pure $ case sequence scored of
-                Left why -> Left (SourceUnreadable path (T.pack why))
-                Right fs -> Right (FrameSet fs 0)
+              case sequence scored of
+                Left why -> pure (Left (SourceUnreadable path (T.pack why)))
+                Right fs -> do
+                  let (kept, dropped) = dedupBy (\a b -> frameDistance (snd a) (snd b)) motion fs
+                      keptPaths = map (framePath . fst) kept
+                  mapM_ (removeFile . framePath . fst) (filter ((`notElem` keptPaths) . framePath . fst) fs)
+                  pure (Right (FrameSet (map fst kept) dropped))
   where
     fps = vmFps (vsMeta src)
     isFrameFile f = "frame_" `isPrefixOf` f && ".pgm" `isSuffixOf` f
@@ -159,4 +197,4 @@ extractFrames rate src = do
       bytes <- B.readFile (dir </> f)
       pure $ case parsePgm bytes of
         Left why -> Left (f <> ": " <> why)
-        Right (w, h, px) -> Right (Frame (dir </> f) (sourceIndex fps rate k) (laplacianVariance w h px))
+        Right (w, h, px) -> Right (Frame (dir </> f) (sourceIndex fps rate k) (laplacianVariance w h px), px)
