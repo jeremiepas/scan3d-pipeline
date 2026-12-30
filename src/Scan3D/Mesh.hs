@@ -5,6 +5,10 @@
 -- a list of 'Step's, one tool call each (see 'cleaningPlan'); 'runSteps' runs them in order.
 --
 -- The metric scale comes from an ArUco marker of a known size, see "Scan3D.Mesh.Scale".
+--
+-- The result of a cleaning is a 'CleanedMesh': the path of the cleaned mesh (absolute), the scale
+-- factor and the unit. It is written to, and read from, @\<work\>/cleaned-mesh.txt@ by
+-- 'writeCleaned' and 'readCleaned'.
 module Scan3D.Mesh
   ( StepKind (..)
   , Step (..)
@@ -12,12 +16,25 @@ module Scan3D.Mesh
   , cleaningPlan
   , stepArgv
   , runSteps
+  , CleanedMesh (..)
+  , cleanedFile
+  , encodeCleaned
+  , decodeCleaned
+  , writeCleaned
+  , readCleaned
   ) where
 
+import Control.Monad (unless)
+import Data.List (find)
 import Data.Text (Text)
 import Data.Text qualified as T
-import System.FilePath (dropExtension, takeExtension)
+import Data.Text.IO qualified as TIO
+import Data.Text.Read qualified as TR
+import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.FilePath ((</>), dropExtension, takeExtension)
 import System.Process.Argv (End (..), Result (..), describeStartError, run)
+
+import Scan3D.Mesh.Scale (Unit (..))
 
 -- | What a step does to the mesh.
 data StepKind
@@ -93,3 +110,88 @@ runSteps (s : ss) =
     tailOf err =
       let ls = T.lines (T.strip err)
        in if null ls then "" else ": " <> T.intercalate "\n" (drop (length ls - 5) ls)
+
+-- | A cleaned mesh: the path of the cleaned mesh, the scale factor and the unit. The path is
+-- absolute, so a reader outside the work directory still finds the mesh; it is written to, and read
+-- from, @\<work\>/cleaned-mesh.txt@ (see 'writeCleaned' and 'readCleaned').
+data CleanedMesh = CleanedMesh
+  { cleanedMesh :: FilePath
+    -- ^ The absolute path of the cleaned mesh.
+  , cleanedScale :: Double
+    -- ^ The scale factor, strictly positive and finite.
+  , cleanedUnit :: Unit
+    -- ^ The unit of the mesh once multiplied by 'cleanedScale' (metres).
+  } deriving stock (Eq, Show)
+
+-- | The name of the file that holds a 'CleanedMesh', in the work directory.
+cleanedFile :: FilePath
+cleanedFile = "cleaned-mesh.txt"
+
+-- | A strictly positive and finite factor.
+positive :: Double -> Bool
+positive x = x > 0 && not (isInfinite x) && not (isNaN x)
+
+-- | A decimal, parsed with the whole token consumed.
+number :: Text -> Either Text Double
+number t = case TR.signed TR.double t of
+  Right (x, rest) | T.null rest -> Right x
+  _ -> Left ("not a number: " <> t)
+
+-- | The label of a unit, written on the @unit@ line of the record.
+unitLabel :: Unit -> Text
+unitLabel Metres = "m"
+
+-- | The unit of a label, read from the @unit@ line of the record. An unknown label is refused.
+unitFromLabel :: Text -> Either Text Unit
+unitFromLabel "m" = Right Metres
+unitFromLabel u = Left ("unknown unit: " <> u)
+
+-- | The 'CleanedMesh' as @\<work\>/cleaned-mesh.txt@: one field per line, a key, a space and the
+-- value. The path, which may contain spaces, is the whole rest of its line.
+encodeCleaned :: CleanedMesh -> Text
+encodeCleaned cm = T.unlines
+  [ "mesh " <> T.pack (cleanedMesh cm)
+  , "scale " <> T.pack (show (cleanedScale cm))
+  , "unit " <> unitLabel (cleanedUnit cm)
+  ]
+
+-- | The 'CleanedMesh' of a @\<work\>/cleaned-mesh.txt@. A missing field, a factor that is not
+-- strictly positive and finite or an unknown unit is refused.
+decodeCleaned :: Text -> Either Text CleanedMesh
+decodeCleaned txt =
+  case look "mesh" ls of
+    Nothing -> Left "no mesh path in the record"
+    Just path ->
+      case look "scale" ls of
+        Nothing -> Left "no scale in the record"
+        Just scaleT ->
+          case look "unit" ls of
+            Nothing -> Left "no unit in the record"
+            Just unitT -> do
+              s <- number scaleT
+              u <- unitFromLabel unitT
+              unless (positive s) (Left "the scale factor must be strictly positive and finite")
+              Right (CleanedMesh (T.unpack path) s u)
+  where
+    ls = T.lines txt
+    -- The value is the line with the key and its single separating space removed, spaces kept.
+    look key fields = fmap (T.drop 1 . snd . T.breakOn " ") (find (T.isPrefixOf (key <> " ")) fields)
+
+-- | Write a 'CleanedMesh' to @\<work\>/cleaned-mesh.txt@, creating @\<work\>@ if needed. Returns
+-- the path of the file written.
+writeCleaned :: FilePath -> CleanedMesh -> IO FilePath
+writeCleaned work cm = do
+  createDirectoryIfMissing True work
+  let file = work </> cleanedFile
+  TIO.writeFile file (encodeCleaned cm)
+  pure file
+
+-- | Read the 'CleanedMesh' written by 'writeCleaned' from @\<work\>/cleaned-mesh.txt@. A missing or
+-- malformed file is a @Left@ carrying the reason.
+readCleaned :: FilePath -> IO (Either Text CleanedMesh)
+readCleaned work = do
+  let file = work </> cleanedFile
+  exists <- doesFileExist file
+  if exists
+    then TIO.readFile file >>= pure . decodeCleaned
+    else pure (Left ("no cleaned-mesh record: " <> T.pack file))
