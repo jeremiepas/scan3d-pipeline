@@ -26,6 +26,9 @@ data StepKind
     Decimate Int
   | -- | Make the winding of the faces coherent (@meshing_re_orient_faces_coherently@).
     Orient
+  | -- | Fill the holes whose boundary has at most this many edges (@meshing_close_holes@,
+    -- argument @maxholesize@).
+    Close Int
   deriving stock (Eq, Show)
 
 -- | One call of the mesh tool: a kind, the mesh it reads and the mesh it writes.
@@ -44,18 +47,24 @@ meshTool :: Text
 meshTool = "scan3d-mesh.py"
 
 -- | The steps that clean a mesh, from the source mesh to the target: decimate to the given number
--- of faces, then orient. The first step reads the source, each later step reads the output of the
--- one before, and the last writes the target; the intermediate mesh sits beside the target, so the
--- source is never overwritten. A source equal to the target, a target that would collide with the
--- intermediate mesh or the source, and a face target below 1 are refused.
-cleaningPlan :: Int -> FilePath -> FilePath -> Either Text [Step]
-cleaningPlan faces source target
+-- of faces, orient, then close the holes of at most the given boundary size. The first step reads
+-- the source, each later step reads the output of the one before, and the last writes the target;
+-- the intermediate meshes sit beside the target, so the source is never overwritten. A source equal
+-- to the target, an intermediate mesh that would collide with the source or the target, a face
+-- target below 1 and a hole size below 1 are refused.
+cleaningPlan :: Int -> Int -> FilePath -> FilePath -> Either Text [Step]
+cleaningPlan faces holes source target
   | faces < 1 = Left ("the face target must be at least 1, got " <> T.pack (show faces))
+  | holes < 1 = Left ("the largest hole must be at least 1, got " <> T.pack (show holes))
   | source == target = Left ("the source and the target mesh are the same file: " <> T.pack source)
-  | mid == source || mid == target = Left ("the intermediate mesh would overwrite " <> T.pack mid)
-  | otherwise = Right [Step (Decimate faces) source mid, Step Orient mid target]
+  | clash : _ <- filter (`elem` [source, target]) [decimated, oriented] =
+      Left ("the intermediate mesh would overwrite " <> T.pack clash)
+  | otherwise =
+      Right [Step (Decimate faces) source decimated, Step Orient decimated oriented, Step (Close holes) oriented target]
   where
-    mid = dropExtension target <> ".decimated" <> (if null ext then ".ply" else ext)
+    decimated = beside ".decimated"
+    oriented = beside ".oriented"
+    beside tag = dropExtension target <> tag <> (if null ext then ".ply" else ext)
     ext = takeExtension target
 
 -- | The argument vector of a step, starting with 'meshTool'.
@@ -63,6 +72,7 @@ stepArgv :: Step -> [Text]
 stepArgv (Step kind input output) = case kind of
   Decimate n -> [meshTool, "decimate", "--targetfacenum", T.pack (show n), T.pack input, T.pack output]
   Orient -> [meshTool, "orient", T.pack input, T.pack output]
+  Close n -> [meshTool, "close", "--maxholesize", T.pack (show n), T.pack input, T.pack output]
 
 -- | Run the steps in order, stopping at the first failure. The @Left@ names the tool and the step
 -- that failed, with the tail of the tool's stderr.
@@ -79,6 +89,7 @@ runSteps (s : ss) =
     label = \case
       Decimate _ -> "decimate"
       Orient -> "orient"
+      Close _ -> "close"
     tailOf err =
       let ls = T.lines (T.strip err)
        in if null ls then "" else ": " <> T.intercalate "\n" (drop (length ls - 5) ls)
