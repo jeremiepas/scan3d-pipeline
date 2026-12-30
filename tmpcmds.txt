@@ -1,0 +1,2 @@
+show ((`T.isInfixOf` "scale ") (T.pack "scale x"))
+show (T.isInfixOf (T.pack "scale ") (T.pack "scale x"))
