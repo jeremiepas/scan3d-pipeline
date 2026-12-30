@@ -70,3 +70,30 @@ spec = describe "extractFrames" $ do
   it "scores a checkerboard above 0" $
     laplacianVariance 8 8 (B.pack [if even (x + y) then 0 else 200 | y <- [0 .. 7 :: Int], x <- [0 .. 7 :: Int]])
       `shouldSatisfy` (> 0)
+  it "scores a blurred frame below the sharp one" $ do
+    let sharp = checkerboard 16 16
+        blurred = boxBlur 16 16 sharp
+    laplacianVariance 16 16 blurred `shouldSatisfy` (< laplacianVariance 16 16 sharp)
+    laplacianVariance 16 16 blurred `shouldSatisfy` (>= 0)
+  it "leaves the score unchanged when a constant is added" $ do
+    let g = checkerboard 8 8
+    laplacianVariance 8 8 (B.map (+ 37) g) `shouldBe` laplacianVariance 8 8 g
+  it "computes the exact variance of the Laplacian" $
+    -- 4x3 grid, one bright pixel at (1,1): the interior laplacians are 400 and -100.
+    laplacianVariance 4 3 (B.pack [0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0]) `shouldBe` 62500
+
+-- | A black and light checkerboard, row-major.
+checkerboard :: Int -> Int -> B.ByteString
+checkerboard w h = B.pack [if even (x + y) then 0 else 200 | y <- [0 .. h - 1], x <- [0 .. w - 1]]
+
+-- | A 3x3 box blur (the border pixels are clamped).
+boxBlur :: Int -> Int -> B.ByteString -> B.ByteString
+boxBlur w h px =
+  B.pack
+    [ fromIntegral (sum [at (clampTo w (x + dx)) (clampTo h (y + dy)) | dx <- [-1, 0, 1], dy <- [-1, 0, 1]] `div` 9)
+    | y <- [0 .. h - 1]
+    , x <- [0 .. w - 1]
+    ]
+  where
+    at x y = fromIntegral (B.index px (y * w + x)) :: Int
+    clampTo n = max 0 . min (n - 1)
