@@ -165,6 +165,21 @@ spec = describe "extractFrames" $ do
     r <- extractFrames 3 (sourceOf file work)
     r `shouldSatisfy` either (const True) (const False)
     listDirectory work `shouldReturn` []
+  it "removes a stale frame set when a later extraction fails" $ withScratch $ \dir -> do
+    let file = dir <> "/fake.mp4"
+    writeFile file "not a video"
+    _ <- writeFrameSet dir (FrameSet [Frame (dir <> "/frame_000000.pgm") 0 12.5] 0)
+    r <- extractFrames 3 (sourceOf file dir)
+    r `shouldSatisfy` either (const True) (const False)
+    doesFileExist (dir <> "/frames.json") `shouldReturn` False
+  it "gives no index for a NaN or infinite rate, without looping" $ do
+    take 3 (sourceIndexes (0 / 0) 3) `shouldBe` [0, 0, 0]
+    take 3 (sourceIndexes 30 (1 / 0)) `shouldBe` [0, 0, 0]
+  it "rejects a PGM header that cannot be honest" $ do
+    parsePgm "P5 99999999999999999999 99999999999999999999 255\n" `shouldSatisfy` either (const True) (const False)
+    parsePgm "P5 3000000000 3000000000 255\nabc" `shouldSatisfy` either (const True) (const False)
+    parsePgm "P5 1 1 0\nx" `shouldSatisfy` either (const True) (const False)
+    parsePgm "P5 2 1 255\nab" `shouldBe` Right (2, 1, "ab")
   it "stores frame paths relative to the working directory" $ withScratch $ \dir -> do
     let set = FrameSet [Frame (dir <> "/frame_000000.pgm") 0 12.5] 0
     _ <- writeFrameSet dir set

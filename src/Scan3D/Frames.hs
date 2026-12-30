@@ -149,11 +149,15 @@ keepsFrame sourceFps targetFps n =
 -- | The indexes in the source video of the decoded frames, in order. The arguments are the source
 -- rate and the target rate. The frames are selected by their index (see 'keepsFrame'), not by their
 -- timestamp, so the indexes are exact whatever the container, and a variable-frame-rate video is
--- sampled at the probed average rate. A non-positive rate gives an infinite list of 0.
+-- sampled at the probed average rate. A rate that is not a positive finite number (zero,
+-- negative, infinite or NaN) gives an infinite list of 0.
 sourceIndexes :: Double -> Double -> [Int]
 sourceIndexes sourceFps targetFps
-  | targetFps <= 0 || sourceFps <= 0 = repeat 0
+  | not (positiveFinite sourceFps && positiveFinite targetFps) = repeat 0
   | otherwise = filter (keepsFrame sourceFps targetFps) [0 ..]
+
+positiveFinite :: Double -> Bool
+positiveFinite x = x > 0 && not (isInfinite x)
 
 -- | The index in the source video of the @k@-th decoded frame: the @k@-th element of
 -- 'sourceIndexes' (it takes a time linear in @k@).
@@ -189,16 +193,24 @@ parsePgm bs = do
   w <- num ws
   h <- num hs
   m <- num ms :: Either String Int
-  if m > 255 then Left "not an 8-bit PGM" else pure ()
+  if m < 1 || m > 255 then Left "not an 8-bit PGM" else pure ()
   let px = B.drop 1 r3
-  if B.length px < w * h then Left "truncated PGM" else Right (w, h, B.take (w * h) px)
+  -- The product is formed only once each side is known to fit the data, so it cannot overflow.
+  if w > B.length px || h > B.length px || (w > 0 && h > B.length px `div` w)
+    then Left "truncated PGM"
+    else Right (w, h, B.take (w * h) px)
   where
     token s =
       let (t, r) = BC.break (`elem` (" \t\r\n" :: String)) (BC.dropWhile (`elem` (" \t\r\n" :: String)) s)
        in if B.null t then Left "truncated PGM header" else Right (t, r)
-    num t = if BC.all isDigit t then Right (read (BC.unpack t)) else Left "bad PGM header"
+    num t
+      | BC.all isDigit t && B.length t <= 9 = Right (read (BC.unpack t))
+      | otherwise = Left "bad PGM header"
 
--- | The default minimum distance, in 'frameDistance' units, between a frame and the last kept one.
+-- | The default minimum distance, in 'frameDistance' units, between a frame and the last kept one:
+-- one grey level of mean absolute difference, a little above the noise that lossy compression
+-- leaves between two frames of a still scene, so a repeated view is dropped and real camera
+-- movement is kept.
 defaultMotionThreshold :: Double
 defaultMotionThreshold = 1
 
@@ -269,11 +281,15 @@ extractFrames = extractFramesWith . defaultFramesOptions
 -- removed and counts in 'fsDropped'. It fails with an error naming the source when the video is
 -- missing or cannot be decoded, and leaves no frame file behind; a non-positive rate is an
 -- 'InvalidRate', and a source whose 'vmFps' is not positive an 'InvalidSourceRate'. A target rate
--- above the source rate keeps every frame, with no duplicate.
+-- above the source rate keeps every frame, with no duplicate. The pixels of every decoded frame
+-- are held in memory until the filters have run (320 by about 180 bytes per frame, so roughly
+-- 1 GB for 10 minutes of 30 fps 16:9 video kept whole): use a target rate well below the source
+-- rate on long videos. A @frames.json@ left by an earlier run is removed with the old frames, so
+-- a failed run never leaves a stale frame set.
 extractFramesWith :: FramesOptions -> VideoSource -> IO (Either FramesError FrameSet)
 extractFramesWith opts src
-  | not (rate > 0 && not (isInfinite rate)) = pure (Left (InvalidRate rate))
-  | not (fps > 0 && not (isInfinite fps)) = pure (Left (InvalidSourceRate path fps))
+  | not (positiveFinite rate) = pure (Left (InvalidRate rate))
+  | not (positiveFinite fps) = pure (Left (InvalidSourceRate path fps))
   | otherwise = do
       exists <- doesFileExist path
       if not exists
@@ -294,7 +310,7 @@ extractFramesWith opts src
               ]
           case r of
             Left e -> failWith (DecoderUnavailable path (describeStartError e))
-            Right (Result TimedOut _ _) -> failWith (SourceUnreadable path "timed out")
+            Right (Result TimedOut _ _) -> failWith (SourceUnreadable path "decoding took longer than 10 minutes")
             Right (Result (Exited n) _ err)
               | n /= 0 ->
                   failWith (SourceUnreadable path (nonEmpty ("ffmpeg exited with " <> T.pack (show n)) (T.strip err)))
@@ -314,7 +330,7 @@ extractFramesWith opts src
     rate = foRate opts
     fps = vmFps (vsMeta src)
     isFrameFile f = "frame_" `isPrefixOf` f && ".pgm" `isSuffixOf` f
-    clean = listDirectory dir >>= mapM_ (removeFile . (dir </>)) . filter isFrameFile
+    clean = listDirectory dir >>= mapM_ (removeFile . (dir </>)) . filter (\f -> isFrameFile f || f == frameSetFile)
     failWith e = clean >> pure (Left e)
     nonEmpty d t = if T.null t then d else t
     -- The expression of 'keepsFrame', with the same operations in the same order.

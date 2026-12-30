@@ -22,7 +22,6 @@ import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Frames (FrameSet (..), extractFrames, renderFramesError, writeFrameSet)
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
-import System.Directory (createDirectoryIfMissing)
 
 -- | A parsed sub-command of @scan3d@.
 data Command
@@ -110,7 +109,6 @@ runFrames video dir =
     Right m -> case validate defaultThresholds m of
       Left e -> pure (Left (renderValidationError e))
       Right ok -> do
-        createDirectoryIfMissing True dir
         extractFrames framesRate (VideoSource video ok dir) >>= \case
           Left e -> pure (Left (renderFramesError e))
           Right set -> do
