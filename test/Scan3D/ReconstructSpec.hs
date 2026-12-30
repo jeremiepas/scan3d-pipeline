@@ -140,3 +140,18 @@ stageCommandsSpec = describe "stageCommands" $ do
   it "names the stage and the tool in a failure" $
     describeStageFailure Incremental Mapping (CauseExited 1)
       `shouldSatisfy` (\t -> "mapping" `T.isInfixOf` t && "colmap" `T.isInfixOf` t)
+  it "names the stage and colmap for every stage, mapper and cause" $
+    forM_ [(m, s, c) | m <- [Incremental, Global], s <- allStages, c <- [CauseExited 1, CauseTimedOut]] $ \(m, s, c) ->
+      describeStageFailure m s c
+        `shouldSatisfy` (\t -> stageLabel s `T.isInfixOf` t && "colmap" `T.isInfixOf` t)
+  it "names global_mapper for a failed GLOMAP mapping" $
+    describeStageFailure Global Mapping (CauseExited 1) `shouldSatisfy` T.isInfixOf "global_mapper"
+  it "a mapping failure names the stage and colmap" $
+    withStub $ \work _ -> do
+      setEnv "STUB_FAIL" "mapper"
+      r <- reconstruct Incremental work oneFrame
+      case r of
+        Left e ->
+          renderReconstructError e
+            `shouldSatisfy` (\t -> "mapping" `T.isInfixOf` t && "colmap" `T.isInfixOf` t)
+        Right _ -> expectationFailure "expected a failure"
