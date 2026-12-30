@@ -12,10 +12,17 @@ module Scan3D.CLI
   , Stage (..)
   , scanPlan
   , runScan
+  , framesRate
+  , runFrames
   ) where
 
 import Data.Text (Text)
 import Data.Text qualified as T
+import Scan3D.CLI.Probe (probe, renderProbeError)
+import Scan3D.Frames (FrameSet (..), extractFrames, renderFramesError, writeFrameSet)
+import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
+import Scan3D.VideoSource (VideoSource (..))
+import System.Directory (createDirectoryIfMissing)
 
 -- | A parsed sub-command of @scan3d@.
 data Command
@@ -88,3 +95,28 @@ runScan run = go scanPlan
       run st >>= \case
         Left e -> pure (Left (st, e))
         Right () -> go rest
+
+-- | The target rate, in frames per second, at which the @frames@ sub-command decodes the video.
+framesRate :: Double
+framesRate = 3
+
+-- | The @frames@ sub-command: probe and validate the video, extract its frames at 'framesRate'
+-- into the working directory (created if missing) and write the frame set there. Returns the
+-- report of the kept and dropped counts, or the error text.
+runFrames :: FilePath -> FilePath -> IO (Either Text Text)
+runFrames video dir =
+  probe video >>= \case
+    Left e -> pure (Left (renderProbeError e))
+    Right m -> case validate defaultThresholds m of
+      Left e -> pure (Left (renderValidationError e))
+      Right ok -> do
+        createDirectoryIfMissing True dir
+        extractFrames framesRate (VideoSource video ok dir) >>= \case
+          Left e -> pure (Left (renderFramesError e))
+          Right set -> do
+            file <- writeFrameSet dir set
+            pure . Right $
+              "kept " <> count (length (fsFrames set)) <> " frames, dropped " <> count (fsDropped set)
+                <> "; frame set written to " <> T.pack file
+  where
+    count = T.pack . show

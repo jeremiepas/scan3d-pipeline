@@ -8,11 +8,47 @@ module Scan3D.CLISpec (spec) where
 import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.Text qualified as T
 import Scan3D.CLI
+import Scan3D.Frames (FrameSet (..), readFrameSet)
+import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Process (getCurrentPid)
+import System.Process.Argv (End (..), Result (..), run)
 import Test.Hspec
 
 -- | The scenarios of the requirement "Sub-command dispatch".
 spec :: Spec
-spec = parseSpec >> scanSpec
+spec = parseSpec >> scanSpec >> framesSpec
+
+-- | The @frames@ sub-command: it writes the frame set and reports the kept and dropped counts.
+framesSpec :: Spec
+framesSpec = describe "runFrames" $ do
+  let scratch name = do
+        tmp <- getTemporaryDirectory
+        pid <- getCurrentPid
+        let d = tmp <> "/scan3d-cli-frames-" <> show pid <> "-" <> name
+        createDirectoryIfMissing True d
+        pure d
+  it "writes the frame set and reports the kept and dropped counts" $ do
+    dir <- scratch "ok"
+    let file = dir <> "/fixture.mp4"
+    made <-
+      run
+        [ "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=10:size=640x480:rate=30"
+        , "-c:v", "mpeg4", "-pix_fmt", "yuv420p", T.pack file
+        ]
+    fmap resultEnd made `shouldBe` Right (Exited 0)
+    r <- runFrames file (dir <> "/work")
+    readFrameSet (dir <> "/work") >>= \case
+      Left e -> expectationFailure e
+      Right (FrameSet fs d) -> do
+        fs `shouldNotBe` []
+        r `shouldBe` Right ("kept " <> T.pack (show (length fs)) <> " frames, dropped " <> T.pack (show d)
+                              <> "; frame set written to " <> T.pack (dir <> "/work/frames.json"))
+    removeDirectoryRecursive dir
+  it "fails naming a missing video" $ do
+    dir <- scratch "missing"
+    r <- runFrames (dir <> "/absent.mp4") (dir <> "/work")
+    either id (const "") r `shouldSatisfy` T.isInfixOf (T.pack (dir <> "/absent.mp4"))
+    removeDirectoryRecursive dir
 
 -- | The requirement "scan MUST run the full chain in order".
 scanSpec :: Spec
