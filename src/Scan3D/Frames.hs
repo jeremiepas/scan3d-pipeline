@@ -5,14 +5,22 @@
 -- documentation, \"fps\"), and the frames are written as 8-bit grayscale binary PGM images
 -- (@-pix_fmt gray@, one @frame_NNNNNN.pgm@ per frame) into the working directory of the
 -- 'VideoSource'. Each image is scaled to 'frameWidth' pixels wide, so the score is cheap to compute.
+-- The @fps@ filter keeps, for each output timestamp, the nearest source frame (its default
+-- @round=near@, as documented for ffmpeg 6 and 7), which 'sourceIndex' mirrors. The decoder also
+-- auto-rotates the video, so 'vmRotation' is ignored on purpose.
 module Scan3D.Frames
   ( Frame (..)
   , FrameSet (..)
   , FramesError (..)
+  , FramesOptions (..)
+  , defaultFramesOptions
   , frameWidth
   , extractFrames
   , extractFramesWith
   , defaultMotionThreshold
+  , defaultSharpnessThreshold
+  , sharpFilter
+  , sharpFilterBy
   , frameDistance
   , dedupBy
   , renderFramesError
@@ -29,19 +37,19 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.ByteString.Char8 qualified as BC
 import Data.Char (isDigit)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, partition, sort)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (VideoMeta (..))
 import Scan3D.VideoSource (VideoSource (..))
-import System.Directory (doesFileExist, listDirectory, removeFile)
-import System.FilePath ((</>))
+import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile)
+import System.FilePath (makeRelative, (</>))
 import System.Process.Argv (End (..), Options (..), Result (..), defaultOptions, describeStartError, runWith)
 
 -- | A kept frame.
 data Frame = Frame
   { framePath :: FilePath
-  -- ^ The image file, in the working directory.
+  -- ^ The image file: the working directory joined to its name.
   , frameIndex :: Int
   -- ^ The index of the frame in the source video (not in the decoded sequence).
   , frameScore :: Double
@@ -54,7 +62,7 @@ data FrameSet = FrameSet
   { fsFrames :: [Frame]
   -- ^ The kept frames, in video order.
   , fsDropped :: Int
-  -- ^ The number of frames dropped.
+  -- ^ The number of frames dropped, as blurred or as near-duplicates.
   }
   deriving stock (Eq, Show)
 
@@ -75,22 +83,26 @@ frameSetFile :: FilePath
 frameSetFile = "frames.json"
 
 -- | Write a 'FrameSet' as JSON to @frames.json@ in the given working directory. Returns the path
--- of the file written.
+-- of the file written. The frame paths are stored relative to the working directory (the file
+-- name), so the file stays valid whatever the directory the reader runs from.
 writeFrameSet :: FilePath -> FrameSet -> IO FilePath
-writeFrameSet dir fs = do
+writeFrameSet dir (FrameSet fs d) = do
   let file = dir </> frameSetFile
-  encodeFile file fs
+  encodeFile file (FrameSet [f {framePath = makeRelative dir (framePath f)} | f <- fs] d)
   pure file
 
 -- | Read the 'FrameSet' written by 'writeFrameSet' from the given working directory. A missing or
--- malformed file is a @Left@ carrying the reason.
+-- malformed file is a @Left@ carrying the reason. The frame paths are resolved against the
+-- working directory.
 readFrameSet :: FilePath -> IO (Either String FrameSet)
 readFrameSet dir = do
   let file = dir </> frameSetFile
   exists <- doesFileExist file
-  if exists then eitherDecodeFileStrict file else pure (Left ("no frame set: " <> file))
+  if exists
+    then fmap (\(FrameSet fs d) -> FrameSet [f {framePath = dir </> framePath f} | f <- fs] d) <$> eitherDecodeFileStrict file
+    else pure (Left ("no frame set: " <> file))
 
--- | Why an extraction failed. Every case carries the path of the source.
+-- | Why an extraction failed. Every case but 'InvalidRate' carries the path of the source.
 data FramesError
   = -- | The source does not exist.
     SourceMissing FilePath
@@ -98,6 +110,8 @@ data FramesError
     DecoderUnavailable FilePath Text
   | -- | @ffmpeg@ could not decode the source; carries the path and the reason.
     SourceUnreadable FilePath Text
+  | -- | The target rate is not a positive finite number of frames per second.
+    InvalidRate Double
   deriving stock (Eq, Show)
 
 -- | The text shown to the user for a 'FramesError'.
@@ -106,17 +120,21 @@ renderFramesError = \case
   SourceMissing p -> "the video does not exist: " <> T.pack p
   DecoderUnavailable p why -> "cannot decode " <> T.pack p <> ": " <> why
   SourceUnreadable p why -> "cannot read " <> T.pack p <> ": " <> why
+  InvalidRate r -> "the target rate must be a positive number of frames per second, got " <> T.pack (show r)
 
 -- | The width, in pixels, of the decoded images.
 frameWidth :: Int
 frameWidth = 320
 
 -- | The index in the source video of the @k@-th decoded frame. The arguments are the source rate,
--- the target rate and @k@; the result is @floor (k * source / target)@.
+-- the target rate and @k@; the result is @k * source / target@ rounded to the nearest frame, as the
+-- ffmpeg @fps@ filter does. It is exact for a constant source rate; for a variable-frame-rate
+-- video, where the probed rate is an average, it is an approximation. A non-positive target rate
+-- gives 0.
 sourceIndex :: Double -> Double -> Int -> Int
 sourceIndex sourceFps targetFps k
   | targetFps <= 0 = 0
-  | otherwise = floor (fromIntegral k * sourceFps / targetFps + 1e-9)
+  | otherwise = floor (fromIntegral k * sourceFps / targetFps + 0.5)
 
 -- | The variance of the 4-neighbour Laplacian over the interior of a grid of luma values.
 -- The arguments are the width, the height and the pixels in row-major order. A grid smaller than
@@ -159,6 +177,15 @@ parsePgm bs = do
 defaultMotionThreshold :: Double
 defaultMotionThreshold = 1
 
+-- | The default minimum sharpness: a frame whose 'frameScore' is below it is dropped. The score is
+-- a variance of Laplacian values in grey levels squared (grey levels run from 0 to 255), measured
+-- on a 'frameWidth'-pixel-wide luma image, so it depends on the content. The value is a
+-- conservative floor, not a tuned optimum: it drops the frames that are nearly featureless or
+-- smeared by motion blur and keeps any frame with visible detail. Raise it through
+-- 'foSharpnessThreshold' for a stricter filter.
+defaultSharpnessThreshold :: Double
+defaultSharpnessThreshold = 10
+
 -- | The mean absolute difference of two grids of luma values, in grey levels (0 to 255). Only the
 -- common prefix of the two grids is compared; two empty grids are at distance 0.
 frameDistance :: ByteString -> ByteString -> Double
@@ -167,7 +194,7 @@ frameDistance a b
   | otherwise = fromIntegral total / fromIntegral n
   where
     n = min (B.length a) (B.length b)
-    total = foldl' (+) 0 (B.zipWith (\x y -> abs (fromIntegral x - fromIntegral y)) a b) :: Int
+    total = sum (B.zipWith (\x y -> abs (fromIntegral x - fromIntegral y)) a b) :: Int
 
 -- | Drop every item that is closer than the threshold to the last /kept/ item (not to the previous
 -- input). The first item is always kept. Returns the kept items, in order, and the number dropped.
@@ -180,57 +207,96 @@ dedupBy dist m (x : xs) = go x xs [x] 0
       | dist lastKept y >= m = go y ys (y : acc) d
       | otherwise = go lastKept ys acc (d + 1)
 
--- | 'extractFramesWith' with 'defaultMotionThreshold'.
-extractFrames :: Double -> VideoSource -> IO (Either FramesError FrameSet)
-extractFrames = extractFramesWith defaultMotionThreshold
+-- | Keep the items whose score is at least the threshold (an item exactly at it is kept). Returns
+-- the kept items, in order, and the number dropped.
+sharpFilterBy :: (a -> Double) -> Double -> [a] -> ([a], Int)
+sharpFilterBy score t xs = let (kept, dropped) = partition ((>= t) . score) xs in (kept, length dropped)
 
--- | Decode a video at a target rate, in frames per second (10 minutes at most).
--- The frames are written into 'vsWorkDir' (any earlier @frame_*.pgm@ there is removed first).
--- A frame whose distance to the last kept frame is below the motion threshold (the first
--- argument) is dropped, its file is removed and it counts in 'fsDropped'. It fails with an error
--- naming the source when the video is missing or cannot be decoded.
-extractFramesWith :: Double -> Double -> VideoSource -> IO (Either FramesError FrameSet)
-extractFramesWith motion rate src = do
-  let path = vsPath src
-      dir = vsWorkDir src
-  exists <- doesFileExist path
-  if not exists
-    then pure (Left (SourceMissing path))
-    else do
-      old <- listDirectory dir
-      mapM_ (removeFile . (dir </>)) (filter isFrameFile old)
-      r <-
-        runWith
-          defaultOptions {timeLimitSeconds = Just 600}
-          [ "ffmpeg", "-nostdin", "-v", "error", "-y"
-          , "-i", "file:" <> T.pack path
-          , "-vf", "fps=" <> T.pack (show rate) <> ",scale=" <> T.pack (show frameWidth) <> ":-2"
-          , "-pix_fmt", "gray"
-          , "-start_number", "0"
-          , T.pack (dir </> "frame_%06d.pgm")
-          ]
-      case r of
-        Left e -> pure (Left (DecoderUnavailable path (describeStartError e)))
-        Right (Result TimedOut _ _) -> pure (Left (SourceUnreadable path "timed out"))
-        Right (Result (Exited n) _ err)
-          | n /= 0 ->
-              pure (Left (SourceUnreadable path (nonEmpty ("ffmpeg exited with " <> T.pack (show n)) (T.strip err))))
-          | otherwise -> do
-              files <- sort . filter isFrameFile <$> listDirectory dir
-              scored <- mapM (readFrame dir) (zip [0 ..] files)
-              case sequence scored of
-                Left why -> pure (Left (SourceUnreadable path (T.pack why)))
-                Right fs -> do
-                  let (kept, dropped) = dedupBy (\a b -> frameDistance (snd a) (snd b)) motion fs
-                      keptPaths = map (framePath . fst) kept
-                  mapM_ (removeFile . framePath . fst) (filter ((`notElem` keptPaths) . framePath . fst) fs)
-                  pure (Right (FrameSet (map fst kept) dropped))
+-- | Drop the blurred frames: 'sharpFilterBy' 'frameScore'.
+sharpFilter :: Double -> [Frame] -> ([Frame], Int)
+sharpFilter = sharpFilterBy frameScore
+
+-- | The options of an extraction.
+data FramesOptions = FramesOptions
+  { foRate :: Double
+  -- ^ The target rate, in frames per second; must be positive.
+  , foMotionThreshold :: Double
+  -- ^ A frame closer than this ('frameDistance' units) to the last kept frame is dropped.
+  , foSharpnessThreshold :: Double
+  -- ^ A frame whose 'frameScore' is below this is dropped.
+  }
+  deriving stock (Eq, Show)
+
+-- | The options for a target rate, with 'defaultMotionThreshold' and 'defaultSharpnessThreshold'.
+defaultFramesOptions :: Double -> FramesOptions
+defaultFramesOptions r = FramesOptions r defaultMotionThreshold defaultSharpnessThreshold
+
+-- | 'extractFramesWith' with the default thresholds, at a target rate in frames per second.
+extractFrames :: Double -> VideoSource -> IO (Either FramesError FrameSet)
+extractFrames = extractFramesWith . defaultFramesOptions
+
+-- | Decode a video (10 minutes at most). The working directory is created if it is missing. The
+-- frames are written into 'vsWorkDir' (any earlier file named @frame_*.pgm@ there is removed
+-- first, whatever its origin), scaled to 'frameWidth' pixels wide and auto-rotated by ffmpeg
+-- ('vmRotation' is ignored). A frame whose score is below the sharpness threshold is dropped
+-- first, so a blurred frame is never the reference of the dedup; then a frame whose distance to
+-- the last kept frame is below the motion threshold is dropped. Every dropped frame has its file
+-- removed and counts in 'fsDropped'. It fails with an error naming the source when the video is
+-- missing or cannot be decoded, and leaves no frame file behind; a non-positive rate is an
+-- 'InvalidRate'.
+extractFramesWith :: FramesOptions -> VideoSource -> IO (Either FramesError FrameSet)
+extractFramesWith opts src
+  | not (rate > 0 && not (isInfinite rate)) = pure (Left (InvalidRate rate))
+  | otherwise = do
+      exists <- doesFileExist path
+      if not exists
+        then pure (Left (SourceMissing path))
+        else do
+          createDirectoryIfMissing True dir
+          clean
+          r <-
+            runWith
+              defaultOptions {timeLimitSeconds = Just 600}
+              [ "ffmpeg", "-nostdin", "-v", "error", "-y"
+              , "-i", "file:" <> T.pack path
+              , "-vf", "fps=" <> T.pack (show rate) <> ",scale=" <> T.pack (show frameWidth) <> ":-2"
+              , "-pix_fmt", "gray"
+              , "-start_number", "0"
+              , T.pack (dir </> "frame_%06d.pgm")
+              ]
+          case r of
+            Left e -> failWith (DecoderUnavailable path (describeStartError e))
+            Right (Result TimedOut _ _) -> failWith (SourceUnreadable path "timed out")
+            Right (Result (Exited n) _ err)
+              | n /= 0 ->
+                  failWith (SourceUnreadable path (nonEmpty ("ffmpeg exited with " <> T.pack (show n)) (T.strip err)))
+              | otherwise -> do
+                  files <- sort . filter isFrameFile <$> listDirectory dir
+                  scored <- mapM readFrame (zip [0 ..] files)
+                  case sequence scored of
+                    Left why -> failWith (SourceUnreadable path (T.pack why))
+                    Right fs -> do
+                      let (sharp, blurred) = sharpFilterBy (frameScore . fst) (foSharpnessThreshold opts) fs
+                          (kept, dup) = dedupBy (\a b -> frameDistance (snd a) (snd b)) (foMotionThreshold opts) sharp
+                      mapM_ (removeFile . framePath . fst) (droppedFrom fs kept)
+                      pure (Right (FrameSet (map fst kept) (blurred + dup)))
   where
+    path = vsPath src
+    dir = vsWorkDir src
+    rate = foRate opts
     fps = vmFps (vsMeta src)
     isFrameFile f = "frame_" `isPrefixOf` f && ".pgm" `isSuffixOf` f
+    clean = listDirectory dir >>= mapM_ (removeFile . (dir </>)) . filter isFrameFile
+    failWith e = clean >> pure (Left e)
     nonEmpty d t = if T.null t then d else t
-    readFrame dir (k, f) = do
+    readFrame (k, f) = do
       bytes <- B.readFile (dir </> f)
       pure $ case parsePgm bytes of
         Left why -> Left (f <> ": " <> why)
         Right (w, h, px) -> Right (Frame (dir </> f) (sourceIndex fps rate k) (laplacianVariance w h px), px)
+    -- The items of the first list that are not in the second, which is a subsequence of it.
+    droppedFrom (a : as) (b : bs)
+      | framePath (fst a) == framePath (fst b) = droppedFrom as bs
+      | otherwise = a : droppedFrom as (b : bs)
+    droppedFrom as [] = as
+    droppedFrom [] _ = []

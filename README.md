@@ -82,7 +82,11 @@ score. It fails with an error that names the source when the video is missing or
 Each frame is scored by the variance of its Laplacian. A frame is dropped when its score is
 below the sharpness threshold, and when it differs from the last kept frame by less than the
 motion threshold (a near-duplicate). The result is a `FrameSet`: the kept frames, each with its
-path, index and score, and the count of dropped frames.
+path, index and score, and the count of dropped frames (blurred and near-duplicates together).
+The sharpness filter runs first, so a blurred frame never serves as the dedup reference. Both
+thresholds are set through `FramesOptions` (`extractFramesWith`); the defaults are
+`defaultSharpnessThreshold` and `defaultMotionThreshold`. `frames.json` stores the frame paths
+relative to the working directory.
 
 `scan3d frames VIDEO WORKDIR` runs the extraction and reports the kept and dropped counts. It
 needs `ffmpeg` on the `PATH`.

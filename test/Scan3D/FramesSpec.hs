@@ -3,12 +3,13 @@ module Scan3D.FramesSpec (spec) where
 
 import Control.Exception (bracket)
 import Data.ByteString qualified as B
+import Data.ByteString.Char8 qualified as BC
 import Data.Text qualified as T
 import Data.Unique (hashUnique, newUnique)
 import Scan3D.CLI.Probe (VideoMeta (..))
 import Scan3D.Frames
 import Scan3D.VideoSource (VideoSource (..))
-import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.Process (getCurrentPid)
 import System.Process.Argv (End (..), Result (..), run)
 import Test.Hspec
@@ -70,7 +71,70 @@ spec = describe "extractFrames" $ do
     readFrameSet dir >>= (`shouldSatisfy` either (const True) (const False))
   it "maps decoded frames to source indexes" $ do
     map (sourceIndex 30 3) [0, 1, 29] `shouldBe` [0, 10, 290]
-    map (sourceIndex 25 3) [1, 2] `shouldBe` [8, 16]
+    map (sourceIndex 25 3) [1, 2] `shouldBe` [8, 17]
+    map (sourceIndex 30 7) [1, 2, 3] `shouldBe` [4, 9, 13]
+    map (sourceIndex 30 30) [0, 1, 29] `shouldBe` [0, 1, 29]
+    sourceIndex 30 0 5 `shouldBe` 0
+  describe "sharpFilter" $ do
+    let fr i s = Frame ("f" <> show i) i s
+    it "keeps an empty list" $ sharpFilter 10 [] `shouldBe` ([], 0)
+    it "keeps all sharp frames" $
+      sharpFilter 10 [fr 0 50, fr 1 60] `shouldBe` ([fr 0 50, fr 1 60], 0)
+    it "drops all blurred frames" $
+      sharpFilter 10 [fr 0 1, fr 1 2] `shouldBe` ([], 2)
+    it "keeps a frame exactly at the threshold and drops one just below" $ do
+      sharpFilter 10 [fr 0 10] `shouldBe` ([fr 0 10], 0)
+      sharpFilter 10 [fr 0 9.999] `shouldBe` ([], 1)
+    it "keeps the order of a mixed list" $
+      sharpFilter 10 [fr 0 50, fr 1 1, fr 2 20, fr 3 5, fr 4 30]
+        `shouldBe` ([fr 0 50, fr 2 20, fr 4 30], 2)
+    it "drops a blurred frame between two sharp near-duplicates, counting both rules" $ do
+      let sharp = checkerboard 16 16
+          blurred = boxBlur 16 16 sharp
+          score = laplacianVariance 16 16
+          t = (score blurred + score sharp) / 2
+          items = [(sharp, score sharp), (blurred, score blurred), (sharp, score sharp)]
+          (kept, blurredCount) = sharpFilterBy snd t items
+          (final, dups) = dedupBy (\a b -> frameDistance (fst a) (fst b)) 1 kept
+      score blurred `shouldSatisfy` (< t)
+      score sharp `shouldSatisfy` (>= t)
+      blurredCount `shouldBe` 1
+      dups `shouldBe` 1
+      length final `shouldBe` 1
+  it "drops every frame, and removes its file, under an unreachable sharpness threshold" $ withScratch $ \dir -> do
+    let file = dir <> "/fixture.mp4"
+    made <-
+      run
+        [ "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=30"
+        , "-c:v", "mpeg4", "-pix_fmt", "yuv420p", T.pack file
+        ]
+    fmap resultEnd made `shouldBe` Right (Exited 0)
+    kept <- extractFrames 3 (sourceOf file dir)
+    dropped <- extractFramesWith ((defaultFramesOptions 3) {foSharpnessThreshold = 1e12}) (sourceOf file dir)
+    case (kept, dropped) of
+      (Right (FrameSet ks kd), Right (FrameSet ds dd)) -> do
+        ds `shouldBe` []
+        dd `shouldBe` length ks + kd
+        fs <- listDirectory dir
+        filter (BC.isPrefixOf "frame_" . BC.pack) fs `shouldBe` []
+      _ -> expectationFailure "expected two frame sets"
+  it "rejects a non-positive rate" $ withScratch $ \dir -> do
+    r <- extractFrames 0 (sourceOf (dir <> "/v.mp4") dir)
+    r `shouldBe` Left (InvalidRate 0)
+    extractFrames (-1) (sourceOf (dir <> "/v.mp4") dir) `shouldReturn` Left (InvalidRate (-1))
+  it "creates a missing working directory and leaves no frame after a failure" $ withScratch $ \dir -> do
+    let work = dir <> "/new/work"
+        file = dir <> "/fake.mp4"
+    writeFile file "not a video"
+    r <- extractFrames 3 (sourceOf file work)
+    r `shouldSatisfy` either (const True) (const False)
+    listDirectory work `shouldReturn` []
+  it "stores frame paths relative to the working directory" $ withScratch $ \dir -> do
+    let set = FrameSet [Frame (dir <> "/frame_000000.pgm") 0 12.5] 0
+    _ <- writeFrameSet dir set
+    raw <- B.readFile (dir <> "/frames.json")
+    raw `shouldSatisfy` B.isInfixOf "\"frame_000000.pgm\""
+    raw `shouldSatisfy` (not . B.isInfixOf (BC.pack dir))
   it "scores a constant or tiny grid 0" $ do
     laplacianVariance 8 8 (B.replicate 64 7) `shouldBe` 0
     laplacianVariance 2 2 (B.pack [1, 9, 4, 2]) `shouldBe` 0

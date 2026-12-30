@@ -5,6 +5,7 @@
 -- | Tests of the sub-command parser of @scan3d@.
 module Scan3D.CLISpec (spec) where
 
+import Control.Exception (bracket)
 import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.Text qualified as T
 import Scan3D.CLI
@@ -21,14 +22,17 @@ spec = parseSpec >> scanSpec >> framesSpec
 -- | The @frames@ sub-command: it writes the frame set and reports the kept and dropped counts.
 framesSpec :: Spec
 framesSpec = describe "runFrames" $ do
-  let scratch name = do
-        tmp <- getTemporaryDirectory
-        pid <- getCurrentPid
-        let d = tmp <> "/scan3d-cli-frames-" <> show pid <> "-" <> name
-        createDirectoryIfMissing True d
-        pure d
-  it "writes the frame set and reports the kept and dropped counts" $ do
-    dir <- scratch "ok"
+  let scratch name =
+        bracket
+          ( do
+              tmp <- getTemporaryDirectory
+              pid <- getCurrentPid
+              let d = tmp <> "/scan3d-cli-frames-" <> show pid <> "-" <> name
+              createDirectoryIfMissing True d
+              pure d
+          )
+          removeDirectoryRecursive
+  it "writes the frame set and reports the kept and dropped counts" $ scratch "ok" $ \dir -> do
     let file = dir <> "/fixture.mp4"
     made <-
       run
@@ -43,12 +47,9 @@ framesSpec = describe "runFrames" $ do
         fs `shouldNotBe` []
         r `shouldBe` Right ("kept " <> T.pack (show (length fs)) <> " frames, dropped " <> T.pack (show d)
                               <> "; frame set written to " <> T.pack (dir <> "/work/frames.json"))
-    removeDirectoryRecursive dir
-  it "fails naming a missing video" $ do
-    dir <- scratch "missing"
+  it "fails naming a missing video" $ scratch "missing" $ \dir -> do
     r <- runFrames (dir <> "/absent.mp4") (dir <> "/work")
     either id (const "") r `shouldSatisfy` T.isInfixOf (T.pack (dir <> "/absent.mp4"))
-    removeDirectoryRecursive dir
 
 -- | The requirement "scan MUST run the full chain in order".
 scanSpec :: Spec
