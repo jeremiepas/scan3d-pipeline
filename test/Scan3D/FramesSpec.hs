@@ -50,6 +50,42 @@ spec = describe "extractFrames" $ do
         map frameIndex (take 3 fs) `shouldBe` [0, 10, 20]
         mapM_ (\f -> doesFileExist (framePath f) >>= (`shouldBe` True)) fs
         mapM_ (\f -> frameScore f `shouldSatisfy` (> 0)) fs
+  describe "source index against the decoded content" $
+    mapM_
+      ( \rate -> it ("matches the source frame of every kept frame at " <> show rate <> " fps") $ withScratch $ \dir -> do
+          let file = dir <> "/numbered.mkv"
+          numberedFixture file
+          let src = VideoSource file (VideoMeta 8 "ffv1" 32 32 30 0) dir
+          r <- extractFramesWith (FramesOptions rate 0 0) src
+          case r of
+            Left e -> expectationFailure (T.unpack (renderFramesError e))
+            Right (FrameSet fs d) -> do
+              d `shouldBe` 0
+              length fs `shouldSatisfy` (> 1)
+              seen <- mapM (meanLuma . framePath) fs
+              map (fromIntegral . frameIndex) fs `shouldBe` seen
+      )
+      [3, 7, 4.5, 30, 60]
+  it "keeps each source frame once at a rate above the source rate" $ withScratch $ \dir -> do
+    let file = dir <> "/numbered.mkv"
+    numberedFixture file
+    r <- extractFramesWith (FramesOptions 60 0 0) (VideoSource file (VideoMeta 8 "ffv1" 32 32 30 0) dir)
+    case r of
+      Left e -> expectationFailure (T.unpack (renderFramesError e))
+      Right (FrameSet fs d) -> do
+        d `shouldBe` 0
+        map frameIndex fs `shouldBe` [0 .. 239]
+  it "rejects a source whose frame rate is not positive, naming the source" $ withScratch $ \dir -> do
+    let file = dir <> "/v.mp4"
+        src = VideoSource file (VideoMeta 8 "mpeg4" 32 32 0 0) dir
+    r <- extractFrames 3 src
+    r `shouldBe` Left (InvalidSourceRate file 0)
+    either renderFramesError (const "") r `shouldSatisfy` T.isInfixOf (T.pack file)
+  it "scores a huge grid without overflowing" $ do
+    let side = 2000
+        v = laplacianVariance side side (checkerboard side side)
+    -- Every interior Laplacian is +800 or -800: the variance is 640000 (up to the border effect).
+    v `shouldSatisfy` (\x -> abs (x - 640000) < 1000)
   it "fails naming a missing source" $ withScratch $ \dir -> do
     r <- extractFrames 3 (sourceOf (dir <> "/absent.mp4") dir)
     r `shouldBe` Left (SourceMissing (dir <> "/absent.mp4"))
@@ -204,6 +240,25 @@ panFixture file speed = do
       , "-c:v", "mpeg4", "-pix_fmt", "yuv420p", T.pack file
       ]
   fmap resultEnd made `shouldBe` Right (Exited 0)
+
+-- | Generate an 8 s, 30 fps lossless grey video whose frame @N@ is a constant grey of value @N@.
+numberedFixture :: FilePath -> IO ()
+numberedFixture file = do
+  made <-
+    run
+      [ "ffmpeg", "-v", "error", "-y", "-f", "lavfi"
+      , "-i", "nullsrc=s=32x32:r=30:d=8,format=gray,geq=lum='N'"
+      , "-c:v", "ffv1", "-pix_fmt", "gray", T.pack file
+      ]
+  fmap resultEnd made `shouldBe` Right (Exited 0)
+
+-- | The mean grey level of a PGM image.
+meanLuma :: FilePath -> IO Double
+meanLuma f = do
+  bytes <- B.readFile f
+  pure $ case parsePgm bytes of
+    Right (_, _, px) | not (B.null px) -> fromIntegral (sum (map fromIntegral (B.unpack px) :: [Int])) / fromIntegral (B.length px)
+    _ -> -1
 
 -- | A black and light checkerboard, row-major.
 checkerboard :: Int -> Int -> B.ByteString

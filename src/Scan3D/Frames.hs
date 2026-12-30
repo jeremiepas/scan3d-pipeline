@@ -1,13 +1,16 @@
 -- | Frame extraction: decode a video to sharp, distinct frames with @ffmpeg@.
 --
 -- The video is decoded with @ffmpeg@ through "System.Process.Argv" (an argument vector, never a
--- shell). The @fps@ filter resamples the video to the target rate (see the ffmpeg filters
--- documentation, \"fps\"), and the frames are written as 8-bit grayscale binary PGM images
--- (@-pix_fmt gray@, one @frame_NNNNNN.pgm@ per frame) into the working directory of the
--- 'VideoSource'. Each image is scaled to 'frameWidth' pixels wide, so the score is cheap to compute.
--- The @fps@ filter keeps, for each output timestamp, the nearest source frame (its default
--- @round=near@, as documented for ffmpeg 6 and 7), which 'sourceIndex' mirrors. The decoder also
--- auto-rotates the video, so 'vmRotation' is ignored on purpose.
+-- shell). The @select@ filter keeps the frames chosen by 'keepsFrame' (see the ffmpeg filters
+-- documentation, \"select\"), by their index in the source and not by their timestamp, so that
+-- 'sourceIndexes' gives the exact source index of each kept frame. (The @fps@ filter was not used:
+-- the frame it picks for an output instant depends on the container's rounded timestamps, and is
+-- not the nearest one.) The frames are written as 8-bit grayscale binary PGM images
+-- (@-pix_fmt gray@, one @frame_NNNNNN.pgm@ per frame, @-fps_mode passthrough@ so ffmpeg neither
+-- drops nor duplicates one) into the working directory of the 'VideoSource'. Each image is scaled to
+-- 'frameWidth' pixels wide, so the score is cheap to compute. The decoder also auto-rotates the
+-- video, so 'vmRotation' is ignored on purpose. The tests check the index of each kept frame against
+-- its decoded content, with the ffmpeg of the project's devenv shell.
 module Scan3D.Frames
   ( Frame (..)
   , FrameSet (..)
@@ -25,6 +28,8 @@ module Scan3D.Frames
   , dedupBy
   , renderFramesError
   , sourceIndex
+  , sourceIndexes
+  , keepsFrame
   , laplacianVariance
   , parsePgm
   , frameSetFile
@@ -103,6 +108,7 @@ readFrameSet dir = do
     else pure (Left ("no frame set: " <> file))
 
 -- | Why an extraction failed. Every case but 'InvalidRate' carries the path of the source.
+-- A target rate above the source rate is not an error: every frame is kept.
 data FramesError
   = -- | The source does not exist.
     SourceMissing FilePath
@@ -112,6 +118,8 @@ data FramesError
     SourceUnreadable FilePath Text
   | -- | The target rate is not a positive finite number of frames per second.
     InvalidRate Double
+  | -- | The rate of the source (@vmFps@) is not a positive finite number; carries the path and the rate.
+    InvalidSourceRate FilePath Double
   deriving stock (Eq, Show)
 
 -- | The text shown to the user for a 'FramesError'.
@@ -121,39 +129,56 @@ renderFramesError = \case
   DecoderUnavailable p why -> "cannot decode " <> T.pack p <> ": " <> why
   SourceUnreadable p why -> "cannot read " <> T.pack p <> ": " <> why
   InvalidRate r -> "the target rate must be a positive number of frames per second, got " <> T.pack (show r)
+  InvalidSourceRate p r -> "the frame rate of " <> T.pack p <> " must be a positive number of frames per second, got " <> T.pack (show r)
 
--- | The width, in pixels, of the decoded images.
+-- | The width, in pixels, of the decoded images. A constant on purpose, not a 'FramesOptions' field;
+-- it is part of the stable API.
 frameWidth :: Int
 frameWidth = 320
 
--- | The index in the source video of the @k@-th decoded frame. The arguments are the source rate,
--- the target rate and @k@; the result is @k * source / target@ rounded to the nearest frame, as the
--- ffmpeg @fps@ filter does. It is exact for a constant source rate; for a variable-frame-rate
--- video, where the probed rate is an average, it is an approximation. A non-positive target rate
--- gives 0.
+-- | Whether the source frame @n@ (counted from 0) is kept at a target rate: the frame is kept when
+-- the window of source frames @[n - 1/2, n + 1/2)@ holds a multiple of @source / target@, that is
+-- when @ceil((n + 0.5) * target / source) > ceil((n - 0.5) * target / source)@. This is the very
+-- expression the @select@ filter evaluates in 'extractFramesWith', with the same operations in the
+-- same order, so the two agree. It keeps the frame nearest each output instant, and at a target
+-- rate at or above the source rate it keeps every frame.
+keepsFrame :: Double -> Double -> Int -> Bool
+keepsFrame sourceFps targetFps n =
+  ceiling ((fromIntegral n + 0.5) * targetFps / sourceFps) > (ceiling ((fromIntegral n - 0.5) * targetFps / sourceFps) :: Integer)
+
+-- | The indexes in the source video of the decoded frames, in order. The arguments are the source
+-- rate and the target rate. The frames are selected by their index (see 'keepsFrame'), not by their
+-- timestamp, so the indexes are exact whatever the container, and a variable-frame-rate video is
+-- sampled at the probed average rate. A non-positive rate gives an infinite list of 0.
+sourceIndexes :: Double -> Double -> [Int]
+sourceIndexes sourceFps targetFps
+  | targetFps <= 0 || sourceFps <= 0 = repeat 0
+  | otherwise = filter (keepsFrame sourceFps targetFps) [0 ..]
+
+-- | The index in the source video of the @k@-th decoded frame: the @k@-th element of
+-- 'sourceIndexes' (it takes a time linear in @k@).
 sourceIndex :: Double -> Double -> Int -> Int
-sourceIndex sourceFps targetFps k
-  | targetFps <= 0 = 0
-  | otherwise = floor (fromIntegral k * sourceFps / targetFps + 0.5)
+sourceIndex sourceFps targetFps k = sourceIndexes sourceFps targetFps !! k
 
 -- | The variance of the 4-neighbour Laplacian over the interior of a grid of luma values.
 -- The arguments are the width, the height and the pixels in row-major order. A grid smaller than
--- 3x3 has no interior and scores 0.
+-- 3x3 has no interior and scores 0. The sums are exact whatever the size of the grid.
 laplacianVariance :: Int -> Int -> ByteString -> Double
 laplacianVariance w h px
   | w < 3 || h < 3 || B.length px < w * h = 0
-  | otherwise = fromIntegral (n * s2 - s1 * s1) / (fromIntegral n * fromIntegral n)
+  | otherwise = fromInteger (n * s2 - s1 * s1) / (fromInteger n * fromInteger n)
   where
     at x y = fromIntegral (B.index px (y * w + x)) :: Int
-    lap x y = 4 * at x y - at (x - 1) y - at (x + 1) y - at x (y - 1) - at x (y + 1)
-    n = (w - 2) * (h - 2)
+    lap x y = fromIntegral (4 * at x y - at (x - 1) y - at (x + 1) y - at x (y - 1) - at x (y + 1)) :: Integer
+    n = fromIntegral (w - 2) * fromIntegral (h - 2) :: Integer
     (s1, s2) = go 1 1 0 0
     go !x !y !a !b
       | y >= h - 1 = (a, b)
       | x >= w - 1 = go 1 (y + 1) a b
       | otherwise = let l = lap x y in go (x + 1) y (a + l) (b + l * l)
 
--- | Decode a binary PGM (@P5@, 8 bits): the width, the height and the pixels.
+-- | Decode a binary PGM (@P5@, 8 bits): the width, the height and the pixels. Part of the stable
+-- API, for readers of the images a 'FrameSet' points to.
 parsePgm :: ByteString -> Either String (Int, Int, ByteString)
 parsePgm bs = do
   (magic, r0) <- token bs
@@ -243,10 +268,12 @@ extractFrames = extractFramesWith . defaultFramesOptions
 -- the last kept frame is below the motion threshold is dropped. Every dropped frame has its file
 -- removed and counts in 'fsDropped'. It fails with an error naming the source when the video is
 -- missing or cannot be decoded, and leaves no frame file behind; a non-positive rate is an
--- 'InvalidRate'.
+-- 'InvalidRate', and a source whose 'vmFps' is not positive an 'InvalidSourceRate'. A target rate
+-- above the source rate keeps every frame, with no duplicate.
 extractFramesWith :: FramesOptions -> VideoSource -> IO (Either FramesError FrameSet)
 extractFramesWith opts src
   | not (rate > 0 && not (isInfinite rate)) = pure (Left (InvalidRate rate))
+  | not (fps > 0 && not (isInfinite fps)) = pure (Left (InvalidSourceRate path fps))
   | otherwise = do
       exists <- doesFileExist path
       if not exists
@@ -259,7 +286,8 @@ extractFramesWith opts src
               defaultOptions {timeLimitSeconds = Just 600}
               [ "ffmpeg", "-nostdin", "-v", "error", "-y"
               , "-i", "file:" <> T.pack path
-              , "-vf", "fps=" <> T.pack (show rate) <> ",scale=" <> T.pack (show frameWidth) <> ":-2"
+              , "-vf", "select='" <> selectExpr <> "',scale=" <> T.pack (show frameWidth) <> ":-2"
+              , "-fps_mode", "passthrough"
               , "-pix_fmt", "gray"
               , "-start_number", "0"
               , T.pack (dir </> "frame_%06d.pgm")
@@ -272,7 +300,7 @@ extractFramesWith opts src
                   failWith (SourceUnreadable path (nonEmpty ("ffmpeg exited with " <> T.pack (show n)) (T.strip err)))
               | otherwise -> do
                   files <- sort . filter isFrameFile <$> listDirectory dir
-                  scored <- mapM readFrame (zip [0 ..] files)
+                  scored <- mapM readFrame (zip (sourceIndexes fps rate) files)
                   case sequence scored of
                     Left why -> failWith (SourceUnreadable path (T.pack why))
                     Right fs -> do
@@ -289,11 +317,15 @@ extractFramesWith opts src
     clean = listDirectory dir >>= mapM_ (removeFile . (dir </>)) . filter isFrameFile
     failWith e = clean >> pure (Left e)
     nonEmpty d t = if T.null t then d else t
-    readFrame (k, f) = do
+    -- The expression of 'keepsFrame', with the same operations in the same order.
+    selectExpr =
+      let ratio sign = "ceil((n" <> sign <> "0.5)*" <> T.pack (show rate) <> "/" <> T.pack (show fps) <> ")"
+       in "gt(" <> ratio "+" <> "," <> ratio "-" <> ")"
+    readFrame (i, f) = do
       bytes <- B.readFile (dir </> f)
       pure $ case parsePgm bytes of
         Left why -> Left (f <> ": " <> why)
-        Right (w, h, px) -> Right (Frame (dir </> f) (sourceIndex fps rate k) (laplacianVariance w h px), px)
+        Right (w, h, px) -> Right (Frame (dir </> f) i (laplacianVariance w h px), px)
     -- The items of the first list that are not in the second, which is a subsequence of it.
     droppedFrom (a : as) (b : bs)
       | framePath (fst a) == framePath (fst b) = droppedFrom as bs
