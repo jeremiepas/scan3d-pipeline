@@ -91,6 +91,22 @@ relative to the working directory.
 `scan3d frames VIDEO WORKDIR` runs the extraction and reports the kept and dropped counts. It
 needs `ffmpeg` on the `PATH`.
 
+### Reconstruction
+
+`reconstruct` (module `Scan3D.Reconstruct`) turns a `FrameSet` into a `Reconstruction` by
+shelling COLMAP, or GLOMAP for the mapping stage, through `System.Process.Argv` (an argument
+vector, never a shell). It runs the stages in order: feature extraction, matching, incremental
+mapping, undistortion, dense reconstruction and meshing. The `Reconstruction` names a mesh, a
+sparse point cloud and the camera poses, for example from a `FrameSet` of overlapping sharp
+frames.
+
+Each stage writes a flag file in the working directory, so a retry skips a finished stage: if the
+feature-extraction flag already exists, that stage is not run again. A failed stage fails with an
+error that names the stage and the tool, for example the mapping stage and COLMAP.
+
+`scan3d reconstruct WORKDIR` runs the reconstruction, writes the `Reconstruction` and reports the
+mesh path. It needs `colmap` on the `PATH`.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):
