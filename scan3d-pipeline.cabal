@@ -40,6 +40,7 @@ library
                     Scan3D.CLI
                     Scan3D.CLI.Probe
                     Scan3D.Frames
+                    Scan3D.Reconstruct
                     Scan3D.Validation
                     Scan3D.VideoSource
   build-depends:    base >=4.19 && <5
