@@ -113,7 +113,7 @@ withStubs detected act = bracket setup teardown $ \(_, root) -> act (root ++ "/w
 
 -- | The whole spec.
 spec :: Spec
-spec = scaleSpec >> triangulateSpec >> calibrateSpec
+spec = scaleSpec >> triangulateSpec >> calibrateSpec >> parseMarkersSpec
 
 -- | The matrix of 'scaleFrom'.
 scaleSpec :: Spec
@@ -177,3 +177,21 @@ calibrateSpec = describe "calibrate" $ do
     withStubs "" $ \work -> do
       r <- calibrate (Calibration "frames" "sparse/0" work "DICT_4X4_50" Nothing 100)
       r `shouldSatisfy` either (T.isInfixOf "ArUco marker") (const False)
+
+-- | The marker lines the detector prints: @\<image\> \<id\> x1 y1 … x4 y4@, ten tokens.
+parseMarkersSpec :: Spec
+parseMarkersSpec = describe "parseMarkers" $ do
+  it "splits a well-formed line into the name, id and four corners" $
+    parseMarkers "a.jpg 3 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0"
+      `shouldBe` Right [Marker "a.jpg" 3 [(1, 2), (3, 4), (5, 6), (7, 8)]]
+  it "accepts a single-word image name and ignores blank lines" $
+    parseMarkers "a.jpg 3 1 2 3 4 5 6 7 8\n\n"
+      `shouldBe` Right [Marker "a.jpg" 3 [(1, 2), (3, 4), (5, 6), (7, 8)]]
+  it "reads no marker from an empty or blank input" $
+    parseMarkers "" `shouldBe` Right []
+  it "rejects a line with too few tokens: a name without an id, or fewer than eight corners" $
+    forM_ ["a.jpg 3 1 2 3 4 5 6 7", "a.jpg 1.0 2.0 3.0 4.0 5.0 6.0 7.0"] $ \l ->
+      parseMarkers l `shouldSatisfy` either (const True) (const False)
+  it "rejects a corner that is not a number" $
+    parseMarkers "a.jpg 3 1.0 2.0 3.0 x 5.0 6.0 7.0 8.0"
+      `shouldSatisfy` either (const True) (const False)

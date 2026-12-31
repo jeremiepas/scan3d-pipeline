@@ -25,6 +25,7 @@ import Scan3D.Frames (FrameSet (..), extractFrames, readFrameSet, renderFramesEr
 import Scan3D.Mesh (CleanConfig (..), CleanedMesh (..), cleanedFile, cleanMesh)
 import Scan3D.Mesh.Scale (Unit (Metres))
 import Scan3D.Reconstruct (Mapper (..), Reconstruction (..), readReconstruction, reconstruct, renderReconstructError, writeReconstruction)
+import System.Directory (makeAbsolute)
 import System.FilePath ((</>))
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
@@ -158,11 +159,12 @@ runClean work =
           r <- cleanMesh frames recon cfg work
           case r of
             Left e -> pure (Left e)
-            Right cm ->
+            Right cm -> do
+              absRecord <- makeAbsolute (work </> cleanedFile)
               pure . Right $
                 "scale " <> T.pack (show (cleanedScale cm)) <> " " <> unitText (cleanedUnit cm)
                   <> "; cleaned mesh " <> T.pack (cleanedMesh cm)
-                  <> "; record written to " <> T.pack (work </> cleanedFile)
+                  <> "; record written to " <> T.pack absRecord
   where
     cfg = CleanConfig 100 "DICT_4X4_50" Nothing 500 30
     unitText Metres = "metres"

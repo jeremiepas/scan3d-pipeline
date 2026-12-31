@@ -233,7 +233,7 @@ parseMarkers :: Text -> Either Text [Marker]
 parseMarkers = traverse marker . filter (not . T.all isSpace) . T.lines
   where
     marker l = case splitAt (length ws - 8) ws of
-      (nameAndId@(_ : _ : _), cs) -> do
+      (nameAndId@(_ : _), cs) -> do
         i <- integer (last nameAndId)
         xs <- traverse number cs
         Right (Marker (T.unwords (init nameAndId)) i (pairUp xs))
