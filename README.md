@@ -18,8 +18,17 @@ build-depends: scan3d-pipeline ^>=0.1
 ## Example
 
 ```haskell
--- TODO: a short example that compiles
+import Scan3D.Mesh (CleanedMesh (..))
+import Scan3D.Mesh.Scale (Unit (Metres))
+import Scan3D.OpenSCAD (exportOpenSCAD)
+
+main :: IO ()
+main = exportOpenSCAD (CleanedMesh "model.ply" 0.137 Metres) "model.scad"
 ```
+
+The record carries the cleaned mesh, the factor that took it to a metric scale and the unit, so
+`exportOpenSCAD` always knows what the coordinates mean. From a phone video instead, run the chain:
+`scan3d clean <dir>` writes `<dir>/cleaned-mesh.txt`, then `scan3d openscad <dir>` writes the `.scad`.
 
 ## Exporting OpenSCAD
 
