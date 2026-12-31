@@ -3,7 +3,9 @@
 module Scan3D.MeshSpec (spec) where
 
 import Control.Exception (bracket)
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BS8
 import Data.List (group, sort)
 import Data.Text qualified as T
 import Scan3D.Frames (Frame (..), FrameSet (..))
@@ -11,12 +13,13 @@ import Scan3D.Mesh
 import Scan3D.Mesh.Scale (Point2, Point3, Scale (..), Unit (..))
 import Scan3D.Reconstruct (Reconstruction (..))
 import System.Directory
-  ( createDirectoryIfMissing, doesFileExist, getPermissions, getTemporaryDirectory, removePathForcibly
-  , setOwnerExecutable, setPermissions
+  ( createDirectoryIfMissing, doesFileExist, findExecutable, getPermissions, getTemporaryDirectory
+  , removeFile, removePathForcibly, setOwnerExecutable, setPermissions
   )
 import System.Environment (getEnv, setEnv)
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.Process (getCurrentPid)
+import System.Process (getCurrentPid, readProcessWithExitCode)
 import Test.Hspec
 
 -- | The triangles of an ASCII PLY file.
@@ -221,7 +224,51 @@ fixture = "test/fixtures/cube-hole.ply"
 
 -- | The whole spec.
 spec :: Spec
-spec = planSpec >> runSpec >> edgeSpec
+spec = planSpec >> runSpec >> edgeSpec >> toolSpec
+
+-- | The verbs the plan spells on the tool's command line.
+plannedVerbs :: [String]
+plannedVerbs =
+  [ T.unpack (stepArgv s !! 1)
+  | s <-
+      [ Step (Decimate 4) "in.ply" "out.ply"
+      , Step Orient "in.ply" "out.ply"
+      , Step (Close 3) "in.ply" "out.ply"
+      , Step (Rescale 2) "in.ply" "out.ply"
+      ]
+  ]
+
+-- | The tool that ships with the library, not the stub: it must speak every verb 'stepArgv' emits
+-- (a verb the plan uses and the tool does not know is a cleaning that fails in production and is
+-- invisible to a stub), and @rescale@ must run on a real mesh.
+toolSpec :: Spec
+toolSpec = describe "tools/scan3d-mesh.py" $ do
+  it "speaks every verb that stepArgv emits" $ do
+    python <- findExecutable "python3"
+    case python of
+      Nothing -> pendingWith "python3 is not on PATH"
+      Just py -> forM_ plannedVerbs $ \verb -> do
+        (code, _, err) <- readProcessWithExitCode py ["tools/scan3d-mesh.py", verb, "--help"] ""
+        when (code /= ExitSuccess) $ expectationFailure (verb ++ " is not a verb of the tool: " ++ err)
+  it "rescales a mesh, writing every vertex, on a real PLY" $ do
+    python <- findExecutable "python3"
+    case python of
+      Nothing -> pendingWith "python3 is not on PATH"
+      Just py -> do
+        (hasLib, _, _) <- readProcessWithExitCode py ["-c", "import pymeshlab"] ""
+        if hasLib /= ExitSuccess
+          then pendingWith "pymeshlab is not importable"
+          else do
+            tmp <- getTemporaryDirectory
+            let out = tmp </> "scan3d-rescale-real.ply"
+            exists <- doesFileExist out
+            when exists (removeFile out)
+            (code, _, err) <- readProcessWithExitCode py ["tools/scan3d-mesh.py", "rescale", "2", fixture, out] ""
+            when (code /= ExitSuccess) $ expectationFailure ("rescale failed: " ++ err)
+            -- The tool writes the mesh pymeshlab produced (a binary PLY): the header still declares
+            -- the fixture's 8 vertices, so the whole mesh went through the filter.
+            raw <- BS.take 1024 <$> BS.readFile out
+            BS.isInfixOf (BS8.pack "element vertex 8") raw `shouldBe` True
 
 -- | The pure checks, on the input fixture.
 edgeSpec :: Spec
