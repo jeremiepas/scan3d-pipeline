@@ -113,7 +113,7 @@ withStubs detected act = bracket setup teardown $ \(_, root) -> act (root ++ "/w
 
 -- | The whole spec.
 spec :: Spec
-spec = scaleSpec >> triangulateSpec >> calibrateSpec >> parseMarkersSpec
+spec = scaleSpec >> triangulateSpec >> calibrateSpec >> parseImagesSpec >> parseMarkersSpec
 
 -- | The matrix of 'scaleFrom'.
 scaleSpec :: Spec
@@ -177,6 +177,30 @@ calibrateSpec = describe "calibrate" $ do
     withStubs "" $ \work -> do
       r <- calibrate (Calibration "frames" "sparse/0" work "DICT_4X4_50" Nothing 100)
       r `shouldSatisfy` either (T.isInfixOf "ArUco marker") (const False)
+
+-- | The parse of an @images.txt@ as COLMAP writes it: a pose line, then the 2D points it observes as
+-- (X, Y, POINT3D_ID) triples, possibly none, behind the header comments.
+parseImagesSpec :: Spec
+parseImagesSpec = describe "parseImages" $ do
+  let header =
+        map
+          T.pack
+          [ "# Image list with two lines of data per image:"
+          , "#   IMAGE_ID, QW, QX, QY, QZ, TX, TY, TZ, CAMERA_ID, NAME"
+          , "#   POINTS2D[] as (X, Y, POINT3D_ID)"
+          ]
+      pose i name = T.pack (unwords [show i, "1", "0", "0", "0", "1", "2", "3", "1", name])
+      names r = case r of
+        Right ps -> Right (map fst ps)
+        Left e -> Left e
+  it "reads every pose when a points block holds keypoints" $
+    names (parseImages (T.unlines (header ++ [pose (1 :: Int) "a.jpg", T.pack "10.5 20.5 -1 11.5 21.5 7 12.5 22.5 900"])))
+      `shouldBe` Right [T.pack "a.jpg"]
+  it "reads the image after an image with no keypoints" $
+    names (parseImages (T.unlines (header ++ [pose (1 :: Int) "a.jpg", pose (2 :: Int) "b.jpg"])))
+      `shouldBe` Right [T.pack "a.jpg", T.pack "b.jpg"]
+  it "refuses a line that is neither a pose nor a points line" $
+    names (parseImages "1 2 3 4 5") `shouldSatisfy` either (const True) (const False)
 
 -- | The marker lines the detector prints: @\<image\> \<id\> x1 y1 … x4 y4@, ten tokens.
 parseMarkersSpec :: Spec

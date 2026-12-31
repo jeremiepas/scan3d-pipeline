@@ -206,22 +206,34 @@ parseCameras txt = traverse camera (filter (not . isComment) (T.lines txt))
       _ -> Left ("bad camera line: " <> l)
 
 -- | The registered images of a text model (@images.txt@): the camera id and the pose of each, by
--- image name. The lines alternate between the pose and the 2D points, which may be empty.
+-- image name. COLMAP writes two lines per image: a pose line
+-- @IMAGE_ID, QW, QX, QY, QZ, TX, TY, TZ, CAMERA_ID, NAME@, then the 2D points it observes as
+-- @(X, Y, POINT3D_ID)@ triples, possibly none. A pose line is recognised by its shape, not by its
+-- position, so a points line is skipped whatever it holds and the parse never drifts out of step.
 parseImages :: Text -> Either Text [(Text, (Int, Pose))]
-parseImages txt = concat <$> traverse image (pairs (filter (not . isComment) (T.lines txt)))
+parseImages txt = concat <$> traverse image (filter (not . isComment) (T.lines txt))
   where
-    pairs (a : _ : rest) = a : pairs rest
-    pairs xs = xs
     image l
       | T.all isSpace l = Right []
-      | otherwise = case T.words l of
-          (_ : qw : qx : qy : qz : tx : ty : tz : cam : name@(_ : _)) -> do
-            n <- integer cam
-            seven <- traverse number [qw, qx, qy, qz, tx, ty, tz]
-            case seven of
-              [w, x, y, z, a, b, c] -> Right [(T.unwords name, (n, poseFromQuaternion (w, x, y, z) (a, b, c)))]
-              _ -> Left ("bad image line: " <> l)
-          _ -> Left ("bad image line: " <> l)
+      | Just (cam, name, qs) <- poseOf l = do
+          n <- integer cam
+          seven <- traverse number qs
+          case seven of
+            [w, x, y, z, a, b, c] -> Right [(T.unwords name, (n, poseFromQuaternion (w, x, y, z) (a, b, c)))]
+            _ -> Left ("bad image line: " <> l)
+      | isPoints l = Right []
+      | otherwise = Left ("bad image line: " <> l)
+    -- A pose line starts with an integer image id and has an integer camera id in ninth position.
+    poseOf l = case T.words l of
+      (i : qw : qx : qy : qz : tx : ty : tz : c : rest@(_ : _))
+        | isInteger i, isInteger c -> Just (c, rest, [qw, qx, qy, qz, tx, ty, tz])
+      _ -> Nothing
+    -- A points line: keypoints as (X, Y, POINT3D_ID) triples, so a multiple of three numbers.
+    isPoints l = case T.words l of
+      ws@(_ : _) -> length ws `mod` 3 == 0 && all isNumber ws
+      [] -> False
+    isInteger t = either (const False) (const True) (integer t)
+    isNumber t = either (const False) (const True) (number t)
 
 isComment :: Text -> Bool
 isComment = T.isPrefixOf "#"
