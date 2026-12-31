@@ -31,6 +31,11 @@ import System.FilePath (isRelative, makeRelative, normalise, splitDirectories, t
 -- mesh reference in the @.scad@ file (see 'meshRef') and the record, and quotes the reference with
 -- 'scadString'; 'exportOpenSCAD' composes 'meshRef' and 'renderScad'. The output is a fixed text:
 -- the same record gives the same file.
+--
+-- The function is pure and total, so a reference 'scadString' refuses (an empty path, or one with a
+-- control character) cannot fail here: it renders as an empty @import("")@, which OpenSCAD itself
+-- rejects. 'exportOpenSCAD' is the entry point that refuses such a path and writes no file, so this
+-- degradation is only reachable by calling 'renderScad' directly.
 renderScad :: FilePath -> CleanedMesh -> Text
 renderScad ref cm =
   T.unlines
@@ -90,16 +95,18 @@ meshRef scadPath m
 -- from the path (see 'meshRef') and quoted (see 'scadString'): a path the lexer cannot quote is an
 -- error naming the reason, and no file is written.
 exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()
-exportOpenSCAD m scadPath =
-  case scadString (meshRef scadPath m) of
+exportOpenSCAD m scadPath = do
+  let ref = meshRef scadPath m
+  case scadString ref of
     Left e -> ioError (userError ("cannot export OpenSCAD: " <> T.unpack e))
-    Right _ -> writeFile scadPath (T.unpack (renderScad (meshRef scadPath m) m))
+    Right _ -> writeFile scadPath (T.unpack (renderScad ref m))
 
 -- | A file path as an OpenSCAD string literal: it starts and ends with @\"@ and contains no
 -- unescaped @\"@, so it cannot end early or inject code. The five escapes of the 2021.01 lexer are
 -- applied (@\\\\@, @\\\"@, @\\n@, @\\t@, @\\r@); a raw newline would be dropped by the lexer, so it
--- is escaped too. A control character the lexer cannot round trip (U+0000-U+001F, U+007F) and the
--- empty path are refused.
+-- is escaped too. The C0 range and U+007F are refused as well: they need no escaping in practice, and
+-- refusing the whole control range keeps the quoted form unambiguous.
+-- The empty path is refused.
 scadString :: FilePath -> Either Text Text
 scadString p
   | null p = Left "the mesh path is empty"
