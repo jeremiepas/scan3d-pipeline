@@ -17,6 +17,8 @@ module Scan3D.Mesh
   , Step (..)
   , meshTool
   , cleaningPlan
+  , positive
+  , number
   , stepArgv
   , runSteps
   , CleanConfig (..)

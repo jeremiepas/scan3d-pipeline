@@ -174,14 +174,43 @@ withClean detected act = bracket setup teardown $ \(_, root) -> act ((root ++ "/
       let stub = bin ++ "/scan3d-mesh.py"
       writeFile stub (unlines (meshStub root))
       getPermissions stub >>= setPermissions stub . setOwnerExecutable True
-      script "colmap" ["echo \"$*\" >> " ++ root ++ "/colmap-log", "exit 0"]
+      writeFile (bin ++ "/colmap") (unlines ("#!/bin/sh" : colmapStub root camerasTxt (imagesTxt 1)))
+      getPermissions (bin ++ "/colmap") >>= setPermissions (bin ++ "/colmap") . setOwnerExecutable True
       script "scan3d-aruco.py" ["cat " ++ root ++ "/detected"]
-      writeFile (txt ++ "/cameras.txt") (T.unpack camerasTxt)
-      writeFile (txt ++ "/images.txt") (T.unpack (imagesTxt 1))
       oldPath <- getEnv "PATH"
       setEnv "PATH" (bin ++ ":" ++ oldPath)
       pure (oldPath, root)
     teardown (oldPath, root) = setEnv "PATH" oldPath >> removePathForcibly root
+
+-- | The stub @colmap@: it logs its argv, and, when asked to convert the model to text, writes the
+-- synthetic @cameras.txt@ and @images.txt@ under the @--output_path@ directory, exactly as the real
+-- @model_converter@ does. The test therefore exercises the text model through the tool, instead of
+-- handing the files to the code under test.
+colmapStub :: FilePath -> T.Text -> T.Text -> [String]
+colmapStub root cams imgs =
+  [ "echo \"$*\" >> " ++ root ++ "/colmap-log"
+  , "case \"$*\" in"
+  , "  *model_converter*)"
+  , "    out=\"\""
+  , "    prev=\"\""
+  , "    for a in \"$@\"; do"
+  , "      [ \"$prev\" = \"--output_path\" ] && out=\"$a\""
+  , "      prev=\"$a\""
+  , "    done"
+  , "    [ -n \"$out\" ] || exit 1"
+  , "    mkdir -p \"$out\""
+  , "    cat > \"$out/cameras.txt\" <<'CAMERAS'"
+  ]
+    ++ lines (T.unpack cams)
+    ++ [ "CAMERAS"
+       , "    cat > \"$out/images.txt\" <<'IMAGES'"
+       ]
+    ++ lines (T.unpack imgs)
+    ++ [ "IMAGES"
+       , "    ;;"
+       , "esac"
+       , "exit 0"
+       ]
 
 -- | A plan that must be accepted.
 planOf :: Int -> FilePath -> FilePath -> IO [Step]

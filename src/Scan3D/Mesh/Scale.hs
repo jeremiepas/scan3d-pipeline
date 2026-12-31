@@ -11,6 +11,8 @@ module Scan3D.Mesh.Scale
   ( Unit (..)
   , Scale (..)
   , scaleFrom
+  , positive
+  , number
   , Point2
   , Point3
   , Pinhole (..)
@@ -29,6 +31,7 @@ module Scan3D.Mesh.Scale
   , calibrate
   ) where
 
+import Control.Exception (IOException, try)
 import Data.Char (isSpace)
 import Data.List (sortOn)
 import Data.Ord (Down (..))
@@ -36,7 +39,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Read qualified as TR
 import System.Directory (createDirectoryIfMissing)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeFileName)
 import System.Process.Argv (End (..), Options (..), Result (..), defaultOptions, describeStartError, runWith)
 
 -- | The unit of a mesh.
@@ -134,19 +137,15 @@ ray (Pinhole fx fy cx cy, Pose r t, (u, v)) = (centre, scale3 (1 / norm3 d) d)
 
 -- | The point of the world closest to the rays of every observation (a pixel seen by a camera of a
 -- given pose): the linear least squares solution, exact for exact observations. At least two
--- observations are needed, from at least two different camera centres, and not parallel rays.
+-- observations are needed, and their rays must not be parallel or coincident: the normal equations
+-- are then singular and 'triangulate' refuses the input.
 triangulate :: [(Pinhole, Pose, Point2)] -> Either Text Point3
 triangulate obs
   | length obs < 2 = Left "triangulation needs at least two observations"
-  | all (\cc -> norm3 (cc `sub3` c0) <= 1e-12 * (1 + norm3 c0)) centres = Left "all observations come from one camera centre"
-  | abs dm <= 1e-12 * fromIntegral (length obs) ^ (3 :: Int) = Left "the rays of the observations are parallel"
+  | abs dm <= 1e-12 * fromIntegral (length obs) ^ (3 :: Int) = Left "the rays of the observations are parallel or coincident"
   | otherwise = Right (cramer (a, b, c) (rhsX, rhsY, rhsZ))
   where
     rays = map ray obs
-    centres = map fst rays
-    c0 = case centres of
-      cc : _ -> cc
-      [] -> z
     -- Each ray contributes I - d d^t to the matrix and (I - d d^t) c to the right-hand side.
     proj (_, (dx, dy, dz)) =
       ((1 - dx * dx, -dx * dy, -dx * dz), (-dx * dy, 1 - dy * dy, -dy * dz), (-dx * dz, -dy * dz, 1 - dz * dz))
@@ -322,11 +321,11 @@ calibrate cal = do
   case r3 of
     Left e -> pure (Left e)
     Right out -> do
-      camTxt <- T.pack <$> readFile (txt </> "cameras.txt")
-      imgTxt <- T.pack <$> readFile (txt </> "images.txt")
+      camTxt <- readToolFile "colmap model_converter" (txt </> "cameras.txt")
+      imgTxt <- readToolFile "colmap model_converter" (txt </> "images.txt")
       pure $ do
-        cams <- parseCameras camTxt
-        imgs <- parseImages imgTxt
+        cams <- camTxt >>= parseCameras
+        imgs <- imgTxt >>= parseImages
         markers <- parseMarkers out
         (corners, side) <- measureMarker cams imgs (calMarkerId cal) markers
         sc <- scaleFrom (calSideMm cal) (Just side)
@@ -339,6 +338,13 @@ calibrate cal = do
         Right (Result (Exited n) _ err) -> pure (Left (name argv <> " exited with " <> T.pack (show n) <> tailOf err))
         Right (Result TimedOut _ _) -> pure (Left (name argv <> " timed out"))
     name argv = T.unwords (take 2 (filter (not . T.isPrefixOf "--") argv))
+    -- The tool's text model is an output, not a promise: a missing file is a failure naming the
+    -- tool, never an unhandled exception escaping 'calibrate'.
+    readToolFile who path = do
+      r <- try (readFile path) :: IO (Either IOException String)
+      pure $ case r of
+        Left _ -> Left (who <> " wrote no " <> T.pack (takeFileName path))
+        Right t -> Right (T.pack t)
     tailOf err =
       let ls = T.lines (T.strip err)
        in if null ls then "" else ": " <> T.intercalate "\n" (drop (length ls - 5) ls)
