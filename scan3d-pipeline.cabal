@@ -37,7 +37,13 @@ library
   import:           shared
   hs-source-dirs:   src
   exposed-modules:  Scan3D
+                    Scan3D.OpenSCAD
+                    Scan3D.Mesh
+                    Scan3D.Mesh.Scale
   build-depends:    base >=4.19 && <5
+                  , directory
+                  , filepath
+                  , text
 
 test-suite spec
   import:           shared
@@ -46,5 +52,9 @@ test-suite spec
   main-is:          Spec.hs
   ghc-options:      -threaded
   build-depends:    base
-                  , scan3d-pipeline
+                  , directory
+                  , filepath
                   , hspec >=2.10 && <3
+                  , scan3d-pipeline
+                  , temporary
+                  , text
