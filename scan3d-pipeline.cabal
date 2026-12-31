@@ -73,7 +73,7 @@ test-suite spec
                     Scan3D.CLI.ProbeSpec
                     Scan3D.CLI.CleanSpec
                     Scan3D.FramesSpec
-                     Scan3D.Mesh.CleanedSpec
+                    Scan3D.Mesh.CleanedSpec
                     Scan3D.Mesh.ScaleSpec
                     Scan3D.MeshSpec
                     Scan3D.ReconstructSpec

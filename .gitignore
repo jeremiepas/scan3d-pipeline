@@ -9,3 +9,6 @@ dist-release/
 cabal.project.local
 cabal.project.local~
 .ghc.environment.*
+# artefacts of the agents and of ad-hoc experiments must never reach a PR
+.opencode/
+tmp*
