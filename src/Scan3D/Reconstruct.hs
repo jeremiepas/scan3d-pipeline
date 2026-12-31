@@ -24,15 +24,24 @@ module Scan3D.Reconstruct
   , reconstructionFile
   , writeReconstruction
   , readReconstruction
+  , bestModel
+  , modelImageCount
+  , promoteLargestModel
   ) where
 
 import Control.Monad (filterM, foldM, when)
+import Data.Bits (shiftL)
+import Data.ByteString qualified as B
+import Data.Char (isDigit)
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Aeson (FromJSON (..), ToJSON (..), eitherDecodeFileStrict, encodeFile, object, withObject, (.:), (.=))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Scan3D.Frames (Frame (..), FrameSet (..))
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removePathForcibly, renameDirectory)
+import System.IO (IOMode (ReadMode), withBinaryFile)
 import System.FilePath (isRelative, makeRelative, normalise, splitDirectories, (</>))
 import System.Process.Argv (End (..), Result (..), StartError, describeStartError, run)
 
@@ -64,8 +73,8 @@ data Reconstruction = Reconstruction
   -- ^ The Poisson mesh, @dense/meshed-poisson.ply@.
   , reconSparse :: FilePath
   -- ^ The sparse model, the directory @sparse/0@ (binary @.bin@ files). The incremental mapper may
-  -- write several models (@sparse/0@, @sparse/1@, ...) and @0@ is not guaranteed to be the largest;
-  -- only @sparse/0@ is used.
+  -- write several models (@sparse/0@, @sparse/1@, ...) in no particular order; after mapping, the
+  -- one with the most registered images is moved to @sparse/0@ ('promoteLargestModel').
   , reconPoses :: FilePath
   -- ^ The camera poses, @sparse/0/images.bin@.
   }
@@ -149,16 +158,21 @@ markerDir = ".scan3d-reconstruct"
 
 -- | The argument vectors of a stage, for a mapper and a working directory. Each one starts with
 -- @colmap@ followed by a sub-command of COLMAP 4.1.1, and is run without a shell. The mapper
--- matters for 'Mapping' only.
+-- matters for 'Mapping' only. SIFT extraction and matching run on the CPU
+-- (@--FeatureExtraction.use_gpu 0@, @--FeatureMatching.use_gpu 0@): without CUDA, COLMAP's GPU SIFT
+-- needs an OpenGL context and aborts on a machine with no display, and on the CPU a few hundred
+-- frames take seconds.
 stageCommands :: Mapper -> FilePath -> Stage -> [[Text]]
 stageCommands m dir = \case
   FeatureExtraction ->
     [ [ "colmap", "feature_extractor", "--database_path", db, "--image_path", p dir
       , "--image_list_path", p (dir </> markerDir </> imageListFile)
+      , "--FeatureExtraction.use_gpu", "0"
+      , "--ImageReader.single_camera", "1"
       ]
     ]
   Matching ->
-    [["colmap", "exhaustive_matcher", "--database_path", db]]
+    [["colmap", "exhaustive_matcher", "--database_path", db, "--FeatureMatching.use_gpu", "0"]]
   Mapping ->
     [["colmap", mapper, "--database_path", db, "--image_path", p dir, "--output_path", p (dir </> "sparse")]]
   Undistortion ->
@@ -297,7 +311,10 @@ reconstruct m dir fset
         when (old /= key) discardResults
       TIO.writeFile f key
     discard stages paths = mapM_ (removePathForcibly . markerPath) stages >> mapM_ removePathForcibly paths
-    runStage s = foldM (\acc argv -> either (pure . Left) (const (runOne argv)) acc) (Right ()) (stageCommands m dir s)
+    runStage s = do
+      r <- foldM (\acc argv -> either (pure . Left) (const (runOne argv)) acc) (Right ()) (stageCommands m dir s)
+      when (s == Mapping && r == Right ()) (promoteLargestModel (dir </> "sparse"))
+      pure r
     runOne argv =
       run argv >>= pure . \case
         Left e -> Left (CauseStartError e)
@@ -305,3 +322,48 @@ reconstruct m dir fset
         Right (Result (Exited n) _ err) -> Left (CauseExited n (stderrTail err))
         Right (Result TimedOut _ _) -> Left CauseTimedOut
     stderrTail err = let ls = T.lines (T.strip err) in T.intercalate "\n" (drop (length ls - 5) ls)
+
+-- | The number of registered images of a sparse model directory: the count that opens its
+-- @images.bin@ (a little-endian 64-bit integer, COLMAP's binary format). A missing or truncated file
+-- counts 0.
+modelImageCount :: FilePath -> IO Int
+modelImageCount model = do
+  let f = model </> "images.bin"
+  ok <- doesFileExist f
+  if not ok
+    then pure 0
+    else do
+      h <- withBinaryFile f ReadMode (`B.hGet` 8)
+      pure $
+        if B.length h < 8
+          then 0
+          else sum [fromIntegral (B.index h i) `shiftL` (8 * i) | i <- [0 .. 7]]
+
+-- | The model to keep among numbered model directories and their image counts: the one with the
+-- most registered images; on a tie the lowest number, so @0@ stays when it is as large as any.
+-- Names that are not a number are ignored. 'Nothing' when there is no numbered model.
+bestModel :: [(FilePath, Int)] -> Maybe FilePath
+bestModel models =
+  case sortOn (\(n, c) -> (Down c, read n :: Integer)) [m | m@(n, _) <- models, not (null n), all isDigit n] of
+    (n, _) : _ -> Just n
+    [] -> Nothing
+
+-- | Move the sparse model with the most registered images to @0@ in a @sparse@ directory, swapping
+-- it with the model that was there. COLMAP's incremental mapper may write several models and does
+-- not number the largest @0@: on a 32-frame phone video, @sparse/0@ held 2 images and @sparse/1@
+-- all 32.
+promoteLargestModel :: FilePath -> IO ()
+promoteLargestModel sparse = do
+  there <- doesDirectoryExist sparse
+  when there $ do
+    names <- filterM (doesDirectoryExist . (sparse </>)) =<< listDirectory sparse
+    counts <- mapM (\n -> (,) n <$> modelImageCount (sparse </> n)) names
+    case bestModel counts of
+      Just best | best /= "0" -> do
+        zeroThere <- doesDirectoryExist (sparse </> "0")
+        let parked = sparse </> ".swap"
+        removePathForcibly parked
+        when zeroThere (renameDirectory (sparse </> "0") parked)
+        renameDirectory (sparse </> best) (sparse </> "0")
+        when zeroThere (renameDirectory parked (sparse </> best))
+      _ -> pure ()

@@ -4,6 +4,7 @@ module Scan3D.FramesSpec (spec) where
 import Control.Exception (bracket)
 import Data.ByteString qualified as B
 import Data.ByteString.Char8 qualified as BC
+import Data.List (isSuffixOf)
 import Data.Text qualified as T
 import Data.Unique (hashUnique, newUnique)
 import Scan3D.CLI.Probe (VideoMeta (..))
@@ -49,7 +50,19 @@ spec = describe "extractFrames" $ do
         length fs `shouldSatisfy` (\n -> abs (n - 30) <= 1)
         map frameIndex (take 3 fs) `shouldBe` [0, 10, 20]
         mapM_ (\f -> doesFileExist (framePath f) >>= (`shouldBe` True)) fs
+        mapM_ (\f -> doesFileExist (scoreImage (framePath f)) >>= (`shouldBe` True)) fs
         mapM_ (\f -> frameScore f `shouldSatisfy` (> 0)) fs
+        -- The image the reconstruction reads is the colour frame at the video's resolution.
+        case fs of
+          f : _ -> do
+            framePath f `shouldSatisfy` (".jpg" `isSuffixOf`)
+            size <-
+              run
+                [ "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,pix_fmt"
+                , "-of", "csv=p=0", T.pack (framePath f)
+                ]
+            fmap (T.strip . resultStdout) size `shouldSatisfy` either (const False) (\t -> "640,360," `T.isPrefixOf` t && not ("gray" `T.isInfixOf` t))
+          [] -> expectationFailure "no frame kept"
   describe "source index against the decoded content" $
     mapM_
       ( \rate -> it ("matches the source frame of every kept frame at " <> show rate <> " fps") $ withScratch $ \dir -> do
@@ -62,7 +75,7 @@ spec = describe "extractFrames" $ do
             Right (FrameSet fs d) -> do
               d `shouldBe` 0
               length fs `shouldSatisfy` (> 1)
-              seen <- mapM (meanLuma . framePath) fs
+              seen <- mapM (meanLuma . scoreImage . framePath) fs
               map (fromIntegral . frameIndex) fs `shouldBe` seen
       )
       [3, 7, 4.5, 30, 60]
@@ -240,7 +253,7 @@ spec = describe "extractFrames" $ do
         length sf + sd `shouldSatisfy` (>= 29)
         length ff + fd `shouldSatisfy` (>= 29)
         sd `shouldSatisfy` (> 0)
-        imgs <- mapM (B.readFile . framePath) sf
+        imgs <- mapM (B.readFile . scoreImage . framePath) sf
         let px = map (either (const B.empty) (\(_, _, p) -> p) . parsePgm) imgs
         mapM_ (\(a, b) -> frameDistance a b `shouldSatisfy` (>= defaultMotionThreshold)) (zip px (drop 1 px))
         mapM_ (\f -> doesFileExist (framePath f) >>= (`shouldBe` True)) sf

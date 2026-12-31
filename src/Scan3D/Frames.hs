@@ -5,10 +5,12 @@
 -- documentation, \"select\"), by their index in the source and not by their timestamp, so that
 -- 'sourceIndexes' gives the exact source index of each kept frame. (The @fps@ filter was not used:
 -- the frame it picks for an output instant depends on the container's rounded timestamps, and is
--- not the nearest one.) The frames are written as 8-bit grayscale binary PGM images
--- (@-pix_fmt gray@, one @frame_NNNNNN.pgm@ per frame, @-fps_mode passthrough@ so ffmpeg neither
--- drops nor duplicates one) into the working directory of the 'VideoSource'. Each image is scaled to
--- 'frameWidth' pixels wide, so the score is cheap to compute. The decoder also auto-rotates the
+-- not the nearest one.) One decoding writes two images per selected frame into the working
+-- directory of the 'VideoSource' (@-fps_mode passthrough@ so ffmpeg neither drops nor duplicates
+-- one): @frame_NNNNNN.jpg@, in colour at the resolution of the video, which 'framePath' names and
+-- the reconstruction reads, and @frame_NNNNNN.pgm@ ('scoreImage'), an 8-bit grayscale binary PGM
+-- scaled to 'frameWidth' pixels wide, from which the score and the motion distance are cheap to
+-- compute. The decoder also auto-rotates the
 -- video, so 'vmRotation' is ignored on purpose. The tests check the index of each kept frame against
 -- its decoded content, with the ffmpeg of the project's devenv shell.
 module Scan3D.Frames
@@ -33,6 +35,7 @@ module Scan3D.Frames
   , laplacianVariance
   , parsePgm
   , frameSetFile
+  , scoreImage
   , writeFrameSet
   , readFrameSet
   ) where
@@ -48,13 +51,14 @@ import Data.Text qualified as T
 import Scan3D.CLI.Probe (VideoMeta (..))
 import Scan3D.VideoSource (VideoSource (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile)
-import System.FilePath (makeRelative, (</>))
+import System.FilePath (makeRelative, replaceExtension, (</>))
 import System.Process.Argv (End (..), Options (..), Result (..), defaultOptions, describeStartError, runWith)
 
 -- | A kept frame.
 data Frame = Frame
   { framePath :: FilePath
-  -- ^ The image file: the working directory joined to its name.
+  -- ^ The image file, in colour at the resolution of the video: the working directory joined to
+  -- its name, @frame_NNNNNN.jpg@. Its small grayscale copy is 'scoreImage'.
   , frameIndex :: Int
   -- ^ The index of the frame in the source video (not in the decoded sequence).
   , frameScore :: Double
@@ -82,6 +86,11 @@ instance ToJSON FrameSet where
 
 instance FromJSON FrameSet where
   parseJSON = withObject "FrameSet" $ \o -> FrameSet <$> o .: "frames" <*> o .: "dropped"
+
+-- | The small grayscale image a frame was scored on, next to its colour image: the path of a
+-- 'framePath' with the extension @.pgm@ (read it with 'parsePgm').
+scoreImage :: FilePath -> FilePath
+scoreImage f = replaceExtension f "pgm"
 
 -- | The name of the file that holds a 'FrameSet', in the working directory.
 frameSetFile :: FilePath
@@ -273,12 +282,13 @@ extractFrames :: Double -> VideoSource -> IO (Either FramesError FrameSet)
 extractFrames = extractFramesWith . defaultFramesOptions
 
 -- | Decode a video (10 minutes at most). The working directory is created if it is missing. The
--- frames are written into 'vsWorkDir' (any earlier file named @frame_*.pgm@ there is removed
--- first, whatever its origin), scaled to 'frameWidth' pixels wide and auto-rotated by ffmpeg
+-- frames are written into 'vsWorkDir' (any earlier file named @frame_*.pgm@ or @frame_*.jpg@
+-- there is removed first, whatever its origin), as a colour JPEG at the video's resolution and a
+-- grayscale PGM 'frameWidth' pixels wide, both auto-rotated by ffmpeg
 -- ('vmRotation' is ignored). A frame whose score is below the sharpness threshold is dropped
 -- first, so a blurred frame is never the reference of the dedup; then a frame whose distance to
 -- the last kept frame is below the motion threshold is dropped. Every dropped frame has its file
--- removed and counts in 'fsDropped'. It fails with an error naming the source when the video is
+-- removed (both images) and counts in 'fsDropped'. It fails with an error naming the source when the video is
 -- missing or cannot be decoded, and leaves no frame file behind; a non-positive rate is an
 -- 'InvalidRate', and a source whose 'vmFps' is not positive an 'InvalidSourceRate'. A target rate
 -- above the source rate keeps every frame, with no duplicate. The pixels of every decoded frame
@@ -302,11 +312,13 @@ extractFramesWith opts src
               defaultOptions {timeLimitSeconds = Just 600}
               [ "ffmpeg", "-nostdin", "-v", "error", "-y"
               , "-i", "file:" <> T.pack path
-              , "-vf", "select='" <> selectExpr <> "',scale=" <> T.pack (show frameWidth) <> ":-2"
-              , "-fps_mode", "passthrough"
-              , "-pix_fmt", "gray"
-              , "-start_number", "0"
+              , "-filter_complex"
+              , "[0:v]select='" <> selectExpr <> "',split=2[score][full];[score]scale="
+                  <> T.pack (show frameWidth) <> ":-2,format=gray[gray]"
+              , "-map", "[gray]", "-fps_mode", "passthrough", "-pix_fmt", "gray", "-start_number", "0"
               , T.pack (dir </> "frame_%06d.pgm")
+              , "-map", "[full]", "-fps_mode", "passthrough", "-q:v", "2", "-start_number", "0"
+              , T.pack (dir </> "frame_%06d.jpg")
               ]
           case r of
             Left e -> failWith (DecoderUnavailable path (describeStartError e))
@@ -315,21 +327,22 @@ extractFramesWith opts src
               | n /= 0 ->
                   failWith (SourceUnreadable path (nonEmpty ("ffmpeg exited with " <> T.pack (show n)) (T.strip err)))
               | otherwise -> do
-                  files <- sort . filter isFrameFile <$> listDirectory dir
+                  files <- sort . filter isScoreFile <$> listDirectory dir
                   scored <- mapM readFrame (zip (sourceIndexes fps rate) files)
                   case sequence scored of
                     Left why -> failWith (SourceUnreadable path (T.pack why))
                     Right fs -> do
                       let (sharp, blurred) = sharpFilterBy (frameScore . fst) (foSharpnessThreshold opts) fs
                           (kept, dup) = dedupBy (\a b -> frameDistance (snd a) (snd b)) (foMotionThreshold opts) sharp
-                      mapM_ (removeFile . framePath . fst) (droppedFrom fs kept)
+                      mapM_ (\(f, _) -> removeFile (framePath f) >> removeFile (scoreImage (framePath f))) (droppedFrom fs kept)
                       pure (Right (FrameSet (map fst kept) (blurred + dup)))
   where
     path = vsPath src
     dir = vsWorkDir src
     rate = foRate opts
     fps = vmFps (vsMeta src)
-    isFrameFile f = "frame_" `isPrefixOf` f && ".pgm" `isSuffixOf` f
+    isScoreFile f = "frame_" `isPrefixOf` f && ".pgm" `isSuffixOf` f
+    isFrameFile f = "frame_" `isPrefixOf` f && (".pgm" `isSuffixOf` f || ".jpg" `isSuffixOf` f)
     clean = listDirectory dir >>= mapM_ (removeFile . (dir </>)) . filter (\f -> isFrameFile f || f == frameSetFile)
     failWith e = clean >> pure (Left e)
     nonEmpty d t = if T.null t then d else t
@@ -339,9 +352,12 @@ extractFramesWith opts src
        in "gt(" <> ratio "+" <> "," <> ratio "-" <> ")"
     readFrame (i, f) = do
       bytes <- B.readFile (dir </> f)
+      let image = dir </> replaceExtension f "jpg"
+      hasImage <- doesFileExist image
       pure $ case parsePgm bytes of
         Left why -> Left (f <> ": " <> why)
-        Right (w, h, px) -> Right (Frame (dir </> f) i (laplacianVariance w h px), px)
+        Right _ | not hasImage -> Left (f <> ": ffmpeg wrote no colour image " <> replaceExtension f "jpg")
+        Right (w, h, px) -> Right (Frame image i (laplacianVariance w h px), px)
     -- The items of the first list that are not in the second, which is a subsequence of it.
     droppedFrom (a : as) (b : bs)
       | framePath (fst a) == framePath (fst b) = droppedFrom as bs
