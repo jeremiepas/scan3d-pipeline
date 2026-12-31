@@ -21,6 +21,40 @@ build-depends: scan3d-pipeline ^>=0.1
 -- TODO: a short example that compiles
 ```
 
+## Exporting OpenSCAD
+
+`exportOpenSCAD` renders a `CleanedMesh` into a `.scad` file. The file has a header that names the
+unit of the mesh, a body that imports the mesh, and a parameter list that exposes the mesh as a
+parametric object. The output is deterministic: the same `CleanedMesh` always produces the same file.
+
+```openscad
+// unit: millimetres
+scale_factor = 1.25
+import("model.stl");
+
+translate_offset = [0, 0, 0]
+bbox_size = undef
+cut_z_min = undef
+cut_z_max = undef
+cut_extent = 1000
+```
+
+The primitives are named parameters with fixed defaults:
+
+- `translate_offset = [0, 0, 0]` positions the object.
+- `bbox_size = undef` sets the bounding box.
+- `cut_z_min = undef` and `cut_z_max = undef` are the lower and upper cutting planes.
+- `cut_extent = 1000` is the cutting extent.
+
+A parameter that is `undef` is not applied; the body guards each one with `is_undef`.
+
+The renderer is assembled from small pieces in `Scan3D.OpenSCAD`: `scadString` and `scadNumber`
+format Haskell values as OpenSCAD literals, `meshRef` names the mesh, `renderScad` renders the file
+to a `String`, and `exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()` writes it.
+
+The `scan3d` command has an `openscad` sub-command. It reads `<dir>/cleaned-mesh.txt` and writes
+`<dir>/model.scad`, reporting the path it wrote. A missing record fails and names the file.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):
