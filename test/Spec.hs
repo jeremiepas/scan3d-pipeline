@@ -7,6 +7,8 @@ import Test.Hspec
 import Scan3D.Mesh
 import Scan3D.Mesh.Scale
 import Scan3D.OpenSCAD
+import Scan3D.CLI (runOpenScad)
+import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
@@ -196,3 +198,24 @@ main = hspec $ do
         first <- TIO.readFile (dir </> "first.scad")
         second <- TIO.readFile (dir </> "second.scad")
         first `shouldBe` second
+
+  describe "runOpenScad" $ do
+    it "writes the .scad file and reports its path" $ do
+      withSystemTempDirectory "scad-test-open" $ \dir -> do
+        TIO.writeFile (dir </> "cleaned-mesh.txt") $ T.unlines
+          [ "mesh/clean.stl"
+          , "1.0"
+          , "millimetres"
+          ]
+        res <- runOpenScad dir
+        case res of
+          Left e -> expectationFailure ("unexpected error: " <> T.unpack e)
+          Right path -> do
+            path `shouldBe` (dir </> "model.scad")
+            doesFileExist path `shouldReturn` True
+    it "fails with an error naming the file when the record is missing" $ do
+      withSystemTempDirectory "scad-test-open-missing" $ \dir -> do
+        res <- runOpenScad dir
+        case res of
+          Left e -> e `shouldSatisfy` T.isInfixOf "cleaned-mesh.txt"
+          Right _ -> expectationFailure "expected failure"

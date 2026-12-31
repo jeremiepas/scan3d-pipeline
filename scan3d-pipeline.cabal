@@ -37,6 +37,7 @@ library
   import:           shared
   hs-source-dirs:   src
   exposed-modules:  Scan3D
+                    Scan3D.CLI
                     Scan3D.OpenSCAD
                     Scan3D.Mesh
                     Scan3D.Mesh.Scale
