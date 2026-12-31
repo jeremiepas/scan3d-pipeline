@@ -10,3 +10,4 @@ breaks, `C` when something is added and `D` for a fix.
 - Add the `scan3d` command-line tool (`Scan3D.CLI`) and the `ffprobe` video probe (`Scan3D.CLI.Probe`).
 - Add frame extraction (`Scan3D.Frames`): decode a video with `ffmpeg`, score each frame by Laplacian variance, and drop blurred and near-duplicate frames.
 - Add reconstruction (`Scan3D.Reconstruct`): turn a `FrameSet` into a `Reconstruction` (mesh, sparse point cloud and camera poses) by running the COLMAP or GLOMAP stages through `argv-process`, skipping the stages already finished.
+- Add mesh cleaning (`Scan3D.Mesh`, `Scan3D.Mesh.Scale`): turn a `Reconstruction` into a `CleanedMesh` by decimating, orienting and closing the mesh with MeshLab, and rescale it to metres from an ArUco marker of known size.

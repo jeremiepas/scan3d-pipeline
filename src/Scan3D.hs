@@ -25,6 +25,14 @@
 -- retry skips a finished stage. A failed stage fails with an error that names
 -- the stage and the tool. The @Reconstruction@ names a mesh, a sparse point
 -- cloud and the camera poses.
+--
+-- Mesh cleaning (@Scan3D.Mesh@) turns a @Reconstruction@ into a @CleanedMesh@:
+-- a delegated mesh tool, run through an argument vector (never a shell),
+-- decimates the mesh, orients its faces coherently and closes its holes. The
+-- metric scale (@Scan3D.Mesh.Scale@) comes from an ArUco marker of a known size
+-- detected in the frames: the mesh is rescaled so its units are metres. When no
+-- marker is found, cleaning fails with an error that names the ArUco marker. The
+-- @CleanedMesh@ carries the mesh path, the scale factor and the unit.
 module Scan3D
   (
   ) where

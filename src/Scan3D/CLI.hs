@@ -15,13 +15,18 @@ module Scan3D.CLI
   , framesRate
   , runFrames
   , runReconstruct
+  , runClean
   ) where
 
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Frames (FrameSet (..), extractFrames, readFrameSet, renderFramesError, writeFrameSet)
-import Scan3D.Reconstruct (Mapper (..), Reconstruction (..), reconstruct, renderReconstructError, writeReconstruction)
+import Scan3D.Mesh (CleanConfig (..), CleanedMesh (..), cleanedFile, cleanMesh)
+import Scan3D.Mesh.Scale (Unit (Metres))
+import Scan3D.Reconstruct (Mapper (..), Reconstruction (..), readReconstruction, reconstruct, renderReconstructError, writeReconstruction)
+import System.Directory (makeAbsolute)
+import System.FilePath ((</>))
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
 
@@ -30,7 +35,9 @@ data Command
   = CmdProbe FilePath
   | CmdFrames FilePath FilePath
   | CmdReconstruct FilePath
-  | CmdClean FilePath
+  | -- | @clean WORKDIR@: clean the reconstructed mesh of the working directory (decimate, orient,
+    -- close, rescale to metres).
+    CmdClean FilePath
   | CmdOpenScad FilePath
   | CmdScan FilePath FilePath
   deriving stock (Eq, Show)
@@ -134,3 +141,30 @@ runReconstruct dir =
         Right r -> do
           file <- writeReconstruction dir r
           pure . Right $ "mesh: " <> T.pack (reconMesh r) <> "; reconstruction written to " <> T.pack file
+
+-- | The @clean@ sub-command: read the frame set and reconstruction of the work directory, then clean
+-- the mesh with 'Scan3D.Mesh.cleanMesh' (which measures the ArUco marker, runs the decimate, orient,
+-- close and, with the scale, rescale steps, and, when a marker was found, writes the
+-- @\<work\>/cleaned-mesh.txt@ record), and report the scale and the cleaned mesh. The @Left@ names
+-- the failing tool or, when no marker is found, the missing ArUco marker; no record is written on
+-- any failure.
+runClean :: FilePath -> IO (Either Text Text)
+runClean work =
+  readFrameSet work >>= \case
+    Left e -> pure (Left ("cannot read the frame set in " <> T.pack work <> ": " <> T.pack e))
+    Right frames ->
+      readReconstruction work >>= \case
+        Left e -> pure (Left ("cannot read the reconstruction in " <> T.pack work <> ": " <> T.pack e))
+        Right recon -> do
+          r <- cleanMesh frames recon cfg work
+          case r of
+            Left e -> pure (Left e)
+            Right cm -> do
+              absRecord <- makeAbsolute (work </> cleanedFile)
+              pure . Right $
+                "scale " <> T.pack (show (cleanedScale cm)) <> " " <> unitText (cleanedUnit cm)
+                  <> "; cleaned mesh " <> T.pack (cleanedMesh cm)
+                  <> "; record written to " <> T.pack absRecord
+  where
+    cfg = CleanConfig 100 "DICT_4X4_50" Nothing 500 30
+    unitText Metres = "metres"
