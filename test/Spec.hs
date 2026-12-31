@@ -1,85 +1,158 @@
 module Main (main) where
 
-import Test.Hspec
-import Scan3D.OpenSCAD
-import Scan3D.Mesh
-import Scan3D.Mesh.Scale
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
-import System.FilePath ((</>))
-import System.IO.Temp (createTempDirectory)
 import Data.Either (fromRight, isLeft)
+import Test.Hspec
+import Scan3D.Mesh
+import Scan3D.Mesh.Scale
+import Scan3D.OpenSCAD
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+
+-- The body line of a generated @.scad@ file: apply the scale and the translate by the user-editable
+-- parameter names, then import the mesh, whose path is quoted by 'scadString'. It is the body that
+-- 'renderScad' emits (see 'Scan3D.OpenSCAD.renderScad').
+importBody :: FilePath -> T.Text
+importBody ref =
+  T.concat
+    [ "translate(translate_offset) scale(scale_factor) import("
+    , fromRight (T.pack ['"', '"']) (scadString ref)
+    , ");"
+    ]
+
+-- The indices of the lines two rendered files differ on (the lines are in a fixed order).
+diffLines :: T.Text -> T.Text -> [Int]
+diffLines a b = [ i | (i, (x, y)) <- zip [0 :: Int ..] (zip (T.lines a) (T.lines b)), x /= y ]
 
 main :: IO ()
 main = hspec $ do
   describe "scadString" $ do
-    it "escapes a path correctly" $ do
-      scadString "path\"name" `shouldBe` Right "\"path\\\"name\""
+    it "quotes a plain path" $ do
+      scadString "mesh/clean.stl" `shouldBe` Right "\"mesh/clean.stl\""
     it "escapes a path with spaces" $ do
-      scadString "folder/space file.stl" `shouldBe` Right "\"folder/space file.stl\""
-    it "returns an error on empty path" $ do
+      scadString "my scans/model 1.stl" `shouldBe` Right "\"my scans/model 1.stl\""
+    it "escapes a backslash (Windows-style path)" $ do
+      scadString "C:\\mesh\\clean.stl" `shouldBe` Right "\"C:\\\\mesh\\\\clean.stl\""
+    it "escapes a quote" $ do
+      scadString "path\"name" `shouldBe` Right "\"path\\\"name\""
+    it "escapes a tab" $ do
+      scadString "mesh\tclean.stl" `shouldBe` Right "\"mesh\\tclean.stl\""
+    it "escapes a carriage return" $ do
+      scadString "mesh\rclean.stl" `shouldBe` Right "\"mesh\\rclean.stl\""
+    it "escapes a newline" $ do
+      scadString "mesh\nclean.stl" `shouldBe` Right "\"mesh\\nclean.stl\""
+    it "writes a non-ASCII character as is" $ do
+      scadString "fichiers/mésh.stl" `shouldBe` Right "\"fichiers/mésh.stl\""
+    it "refuses an empty path" $ do
       scadString "" `shouldSatisfy` isLeft
-    it "returns an error on control character" $ do
+    it "refuses a control character" $ do
       scadString "\x01" `shouldSatisfy` isLeft
+    it "refuses a DEL control character" $ do
+      scadString "\DEL" `shouldSatisfy` isLeft
 
   describe "scadNumber" $ do
-    it "formats integers correctly" $ do
-      scadNumber 1.0 `shouldBe` Right "1"
+    it "formats a positive integer" $ do
+      scadNumber 1 `shouldBe` Right "1"
+    it "formats zero" $ do
       scadNumber 0.0 `shouldBe` Right "0"
     it "formats negative zero as 0" $ do
       scadNumber (-0.0) `shouldBe` Right "0"
-    it "formats rational numbers correctly" $ do
+    it "formats a rational number" $ do
       scadNumber (-12.5) `shouldBe` Right "-12.5"
+    it "formats a small factor" $ do
       scadNumber 0.0005 `shouldBe` Right "0.0005"
-    it "returns an error on NaN and Infinity" $ do
+    it "formats a large integer" $ do
+      scadNumber 1000 `shouldBe` Right "1000"
+    it "writes a small exponent without exponent notation" $ do
+      scadNumber (1e-9 :: Double) `shouldBe` Right "0.000000001"
+    it "writes a large exponent without exponent notation" $ do
+      scadNumber (1e12 :: Double) `shouldBe` Right "1000000000000"
+    it "refuses NaN" $ do
       scadNumber (0.0/0.0 :: Double) `shouldSatisfy` isLeft
+    it "refuses the infinities" $ do
       scadNumber (1.0/0.0 :: Double) `shouldSatisfy` isLeft
+      scadNumber (-1.0/0.0 :: Double) `shouldSatisfy` isLeft
 
   describe "meshRef" $ do
-    let mesh = CleanedMesh { cleanedMesh = "output/mesh.stl", cleanedScale = 1.0, cleanedUnit = Metres }
-    it "returns relative path when inside .scad dir" $ do
-      meshRef "output/model.scad" mesh `shouldBe` "mesh.stl"
-    it "keeps the record path when outside .scad dir" $ do
-      meshRef "out/model.scad" mesh `shouldBe` "output/mesh.stl"
+    it "gives the relative path when the mesh is in the .scad directory" $ do
+      let mesh = CleanedMesh { cleanedMesh = "/tmp/scan3d-test/cleaned.ply", cleanedScale = 1.0, cleanedUnit = Metres }
+      meshRef "/tmp/scan3d-test/model.scad" mesh `shouldBe` "cleaned.ply"
+    it "gives the relative path when the mesh is in a subdirectory of the .scad directory" $ do
+      let mesh = CleanedMesh { cleanedMesh = "/tmp/scan3d-test/mesh/cleaned.ply", cleanedScale = 1.0, cleanedUnit = Metres }
+      meshRef "/tmp/scan3d-test/model.scad" mesh `shouldBe` "mesh/cleaned.ply"
+    it "keeps the absolute path when the mesh is outside the .scad directory" $ do
+      let mesh = CleanedMesh { cleanedMesh = "/elsewhere/cleaned.ply", cleanedScale = 1.0, cleanedUnit = Metres }
+      meshRef "/tmp/scan3d-test/model.scad" mesh `shouldBe` "/elsewhere/cleaned.ply"
+    it "keeps the absolute path when the .scad directory name is a prefix of another" $ do
+      let mesh = CleanedMesh { cleanedMesh = "/w/out2/m.ply", cleanedScale = 1.0, cleanedUnit = Metres }
+      meshRef "/w/out/model.scad" mesh `shouldBe` "/w/out2/m.ply"
 
   describe "renderScad" $ do
-    let m = CleanedMesh { cleanedMesh = "path/mesh.stl", cleanedScale = 1.0, cleanedUnit = Millimetres }
-        ref = "path/mesh.stl"
-        expected = T.unlines ["// unit: millimetres"
-                             ,"scale_factor = 1;"
-                             ,"translate_offset = [0, 0, 0];"
-                             ,"bbox_size = undef;"
-                             ,"cut_z_min = undef;"
-                             ,"cut_z_max = undef;"
-                             ,"cut_extent = 1000;"
-                             ,T.concat ["translate([0, 0, 0]) scale(1) import(", fromRight "" (scadString ref), ");"]
-                             ]
-    it "renders the scad file body correctly" $ do
-      renderScad ref m `shouldBe` expected
+    let mm = CleanedMesh { cleanedMesh = "path/mesh.stl", cleanedScale = 1.0, cleanedUnit = Millimetres }
+        mMetre = CleanedMesh { cleanedMesh = "path/mesh.stl", cleanedScale = 0.0005, cleanedUnit = Metres }
+    it "names the unit in the header" $ do
+      let expected = T.unlines
+            [ "// unit: millimetres"
+            , "scale_factor = 1;"
+            , "translate_offset = [0, 0, 0];"
+            , "bbox_size = undef;"
+            , "cut_z_min = undef;"
+            , "cut_z_max = undef;"
+            , "cut_extent = 1000;"
+            , importBody "path/mesh.stl"
+            ]
+      renderScad "path/mesh.stl" mm `shouldBe` expected
+    it "names metres in the header" $ do
+      let expected = T.unlines
+            [ "// unit: metres"
+            , "scale_factor = 0.0005;"
+            , "translate_offset = [0, 0, 0];"
+            , "bbox_size = undef;"
+            , "cut_z_min = undef;"
+            , "cut_z_max = undef;"
+            , "cut_extent = 1000;"
+            , importBody "path/mesh.stl"
+            ]
+      renderScad "path/mesh.stl" mMetre `shouldBe` expected
+    it "renders the same record into the same text" $ do
+      renderScad "path/mesh.stl" mm `shouldBe` renderScad "path/mesh.stl" mm
+    it "differs only on the import line when the mesh path differs" $ do
+      let a = renderScad "path/a.stl" mm { cleanedMesh = "path/a.stl" }
+          b = renderScad "path/b.stl" mm { cleanedMesh = "path/b.stl" }
+      diffLines a b `shouldBe` [7]
+    it "differs only on the scale_factor line when the scale factor differs" $ do
+      let a = renderScad "path/mesh.stl" mm
+          b = renderScad "path/mesh.stl" mm { cleanedScale = 1.5 }
+      diffLines a b `shouldBe` [1]
+    it "differs only on the header line when the unit differs" $ do
+      let a = renderScad "path/mesh.stl" mm
+          b = renderScad "path/mesh.stl" mm { cleanedUnit = Metres }
+      diffLines a b `shouldBe` [0]
 
   describe "exportOpenSCAD" $ do
     it "writes a parametric file for a millimetre mesh" $ do
-      dir <- createTempDirectory "" "scad-test"
-      let scadPath = dir </> "model.scad"
-          mesh = CleanedMesh { cleanedMesh = "mesh/clean.stl", cleanedScale = 1.0, cleanedUnit = Millimetres }
-      exportOpenSCAD mesh scadPath
-      contents <- TIO.readFile scadPath
-      let expected = T.unlines ["// unit: millimetres"
-                               ,"scale_factor = 1;"
-                               ,"translate_offset = [0, 0, 0];"
-                               ,"bbox_size = undef;"
-                               ,"cut_z_min = undef;"
-                               ,"cut_z_max = undef;"
-                               ,"cut_extent = 1000;"
-                               ,T.concat ["translate([0, 0, 0]) scale(1) import(", fromRight "" (scadString "mesh/clean.stl"), ");"]
-                               ]
-      contents `shouldBe` expected
-    it "exportOpenSCAD is deterministic" $ do
-      dir <- createTempDirectory "" "scad-test-deterministic"
-      let scadPath = dir </> "model.scad"
-          mesh = CleanedMesh { cleanedMesh = "mesh/clean.stl", cleanedScale = 1.5, cleanedUnit = Millimetres }
-      exportOpenSCAD mesh scadPath
-      contents1 <- TIO.readFile scadPath
-      exportOpenSCAD mesh scadPath
-      contents2 <- TIO.readFile scadPath
-      contents1 `shouldBe` contents2
+      withSystemTempDirectory "scad-test" $ \dir -> do
+        let scadPath = dir </> "model.scad"
+            mesh = CleanedMesh { cleanedMesh = "mesh/clean.stl", cleanedScale = 1.0, cleanedUnit = Millimetres }
+        exportOpenSCAD mesh scadPath
+        contents <- TIO.readFile scadPath
+        let expected = T.unlines
+              [ "// unit: millimetres"
+              , "scale_factor = 1;"
+              , "translate_offset = [0, 0, 0];"
+              , "bbox_size = undef;"
+              , "cut_z_min = undef;"
+              , "cut_z_max = undef;"
+              , "cut_extent = 1000;"
+              , importBody "mesh/clean.stl"
+              ]
+        contents `shouldBe` expected
+    it "is deterministic" $ do
+      withSystemTempDirectory "scad-test-deterministic" $ \dir -> do
+        let mesh = CleanedMesh { cleanedMesh = "mesh/clean.stl", cleanedScale = 1.5, cleanedUnit = Millimetres }
+        exportOpenSCAD mesh (dir </> "first.scad")
+        exportOpenSCAD mesh (dir </> "second.scad")
+        first <- TIO.readFile (dir </> "first.scad")
+        second <- TIO.readFile (dir </> "second.scad")
+        first `shouldBe` second

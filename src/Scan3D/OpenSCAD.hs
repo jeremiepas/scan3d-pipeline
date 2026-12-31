@@ -46,11 +46,13 @@ renderScad ref cm =
   where
     scaleOf = fromRight "0" . scadNumber . cleanedScale
 
-    -- The body imports the mesh and applies the parameters. The parameters the user edits are
-    -- assigned once in the block above; the default file renders the scaled mesh unchanged.
+    -- The body imports the mesh and applies the scale and the translate, by the parameter names
+    -- the user edits, assigned once in the block above with their fixed defaults. The default file
+    -- renders the scaled mesh unchanged, and OpenSCAD applies what the user edits: the factor value
+    -- appears only on the scale_factor line, so a diff shows only what changed.
     body =
       T.concat
-        [ "translate([0, 0, 0]) scale(", scaleOf cm, ") import("
+        [ "translate(translate_offset) scale(scale_factor) import("
         , fromRight (T.pack ['"', '"']) (scadString ref)
         , ");"
         ]
@@ -79,10 +81,8 @@ meshRef scadPath m
 exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()
 exportOpenSCAD m scadPath =
   case scadString (meshRef scadPath m) of
-    Right _ ->
-      let pathInStr = meshRef scadPath m
-      in writeFile scadPath (T.unpack (renderScad pathInStr m))
     Left e -> ioError (userError ("cannot export OpenSCAD: " <> T.unpack e))
+    Right _ -> writeFile scadPath (T.unpack (renderScad (meshRef scadPath m) m))
 
 -- | A file path as an OpenSCAD string literal: it starts and ends with @\"@ and contains no
 -- unescaped @\"@, so it cannot end early or inject code. The five escapes of the 2021.01 lexer are
