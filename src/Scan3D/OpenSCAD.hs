@@ -44,6 +44,9 @@ renderScad ref cm =
     , body
     ]
   where
+    -- A scale that 'scadNumber' refuses (NaN or infinite) has no OpenSCAD literal, and the pipeline
+    -- never produces one: 'scaleFrom' refuses a non-positive or non-finite factor. A record edited
+    -- by hand can still carry one; it renders as @0@ rather than failing the whole file.
     scaleOf = fromRight "0" . scadNumber . cleanedScale
 
     -- The body imports the mesh and applies every parameter the user edits, each by its name assigned
@@ -61,8 +64,8 @@ renderScad ref cm =
         , "    translate(translate_offset) scale(scale_factor) import(" <> fromRight (T.pack ['"', '"']) (scadString ref) <> ");"
         , "    if (!is_undef(bbox_size)) cube(bbox_size, center = true);"
         , "  }"
-        , "  if (!is_undef(cut_z_min)) translate(0, 0, cut_z_min - cut_extent / 2) cube(cut_extent, center = true);"
-        , "  if (!is_undef(cut_z_max)) translate(0, 0, cut_z_max + cut_extent / 2) cube(cut_extent, center = true);"
+        , "  if (!is_undef(cut_z_min)) translate([0, 0, cut_z_min - cut_extent / 2]) cube(cut_extent, center = true);"
+        , "  if (!is_undef(cut_z_max)) translate([0, 0, cut_z_max + cut_extent / 2]) cube(cut_extent, center = true);"
         , "}"
         ]
 

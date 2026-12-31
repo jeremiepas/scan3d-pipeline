@@ -26,8 +26,8 @@ bodyOf ref =
     , "    translate(translate_offset) scale(scale_factor) import(" <> fromRight (T.pack ['"', '"']) (scadString ref) <> ");"
     , "    if (!is_undef(bbox_size)) cube(bbox_size, center = true);"
     , "  }"
-    , "  if (!is_undef(cut_z_min)) translate(0, 0, cut_z_min - cut_extent / 2) cube(cut_extent, center = true);"
-    , "  if (!is_undef(cut_z_max)) translate(0, 0, cut_z_max + cut_extent / 2) cube(cut_extent, center = true);"
+    , "  if (!is_undef(cut_z_min)) translate([0, 0, cut_z_min - cut_extent / 2]) cube(cut_extent, center = true);"
+    , "  if (!is_undef(cut_z_max)) translate([0, 0, cut_z_max + cut_extent / 2]) cube(cut_extent, center = true);"
     , "}"
     ]
 

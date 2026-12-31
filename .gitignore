@@ -12,3 +12,4 @@ cabal.project.local~
 # artefacts of the agents and of ad-hoc experiments must never reach a PR
 .opencode/
 tmp*
+scad-test-*/
