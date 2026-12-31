@@ -69,7 +69,6 @@ renderScad ref cm =
 -- | The label of a unit in the header, the full word the header names: @metres@, @millimetres@.
 unitName :: Unit -> Text
 unitName Metres = "metres"
-unitName Millimetres = "millimetres"
 
 -- | The path of the mesh, relative to the @.scad@ file when it is inside its directory, absolute
 -- otherwise. The two agree when OpenSCAD resolves the reference (relative to the @.scad@ file,

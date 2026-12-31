@@ -62,9 +62,9 @@ jobs:
           echo "name=${name}" >> "${GITHUB_OUTPUT}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: devenv
 
@@ -73,6 +73,9 @@ jobs:
           rev=$(jq -r '.nodes.nixpkgs.locked.rev' devenv.lock)
           nix profile add "github:NixOS/nixpkgs/${rev}#devenv" \
             || nix profile add "github:cachix/devenv-nixpkgs/${rev}#devenv"
+
+      - name: Use the CI cabal configuration (Hackage direct, hackage.avionix.space)
+        run: echo "CABAL_CONFIG=${GITHUB_WORKSPACE}/.github/cabal.config" >> "${GITHUB_ENV}"
 
       - name: Update the package index
         run: devenv shell -- cabal update
@@ -151,9 +154,9 @@ jobs:
           gh release download "v${VERSION}" --dir dist-release --pattern '*.tar.gz'
           ls -l dist-release
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: devenv
 

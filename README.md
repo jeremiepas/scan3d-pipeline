@@ -17,6 +17,23 @@ build-depends: scan3d-pipeline ^>=0.1
 
 ## Example
 
+Parse the arguments of the `scan3d` command line, without running anything:
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+
+import qualified Data.Text.IO as T
+import Scan3D.CLI (parseCommand, renderCliError)
+
+main :: IO ()
+main =
+  case parseCommand ["openscad", "work"] of
+    Left err -> T.putStrLn (renderCliError err)
+    Right cmd -> print cmd
+```
+
+Export a cleaned mesh as parametric OpenSCAD code, without a video:
+
 ```haskell
 import Scan3D.Mesh (CleanedMesh (..))
 import Scan3D.Mesh.Scale (Unit (Metres))
@@ -27,8 +44,103 @@ main = exportOpenSCAD (CleanedMesh "model.ply" 0.137 Metres) "model.scad"
 ```
 
 The record carries the cleaned mesh, the factor that took it to a metric scale and the unit, so
-`exportOpenSCAD` always knows what the coordinates mean. From a phone video instead, run the chain:
-`scan3d clean <dir>` writes `<dir>/cleaned-mesh.txt`, then `scan3d openscad <dir>` writes the `.scad`.
+`exportOpenSCAD` always knows what the coordinates mean.
+
+## Command line
+
+The `scan3d` executable runs the pipeline from a shell. It needs `ffprobe` (from FFmpeg) on
+the `PATH`.
+
+```bash
+scan3d probe video.mp4       # print the duration, codec, size, frame rate and rotation
+scan3d frames VIDEO WORKDIR  # extract frames from the video
+scan3d reconstruct WORKDIR   # build a 3D model from the frames
+scan3d clean WORKDIR         # clean the model
+scan3d openscad WORKDIR      # emit parametric OpenSCAD code
+scan3d scan VIDEO WORKDIR    # run the whole chain, in that order
+```
+
+Only `probe` is implemented. The other sub-commands exit with a non-zero status and the message
+"not implemented yet" until their change lands. `scan` probes and validates the video, builds its
+`VideoSource`, then stops at the first stage that is not implemented.
+
+An unknown sub-command fails with an error that names it and lists the valid ones.
+
+### Video probe
+
+`probe` reads a video file with `ffprobe`, called through `System.Process.Argv` (an argument
+vector, never a shell). It returns a `VideoMeta`: the duration, the codec, the width, the
+height, the frame rate and the rotation. It fails with an error that names the path when the
+file is missing, and with an error that names the file and the reason when `ffprobe` cannot
+read it or finds no stream.
+
+### Scan validation
+
+Before a scan starts, `scan` validates the probed video with the default thresholds (2 seconds,
+640x480, on the coded frame before the rotation). It is rejected when it is shorter than
+the minimum duration, narrower or shorter than the minimum resolution, or has no usable
+frame. Each rejection names the field and the value that failed, for example the duration of
+a 0.5 second video checked against a minimum of 2 seconds.
+
+The `VideoSource` record carries the video path, its `VideoMeta` and the working directory
+from one step to the next.
+
+### Frame extraction
+
+`extractFrames` (module `Scan3D.Frames`) decodes a `VideoSource` at a target rate with
+`ffmpeg`, called through `System.Process.Argv` (an argument vector, never a shell), and writes
+one image per kept frame into the working directory. A 30 fps MP4 decoded at 3 fps gives
+roughly one frame in ten. Each frame carries its index in the source video and a sharpness
+score. It fails with an error that names the source when the video is missing or unreadable.
+
+Each frame is scored by the variance of its Laplacian. A frame is dropped when its score is
+below the sharpness threshold, and when it differs from the last kept frame by less than the
+motion threshold (a near-duplicate). The result is a `FrameSet`: the kept frames, each with its
+path, index and score, and the count of dropped frames (blurred and near-duplicates together).
+The sharpness filter runs first, so a blurred frame never serves as the dedup reference. Both
+thresholds are set through `FramesOptions` (`extractFramesWith`); the defaults are
+`defaultSharpnessThreshold` and `defaultMotionThreshold`. `frames.json` stores the frame paths
+relative to the working directory.
+
+`scan3d frames VIDEO WORKDIR` runs the extraction and reports the kept and dropped counts. It
+needs `ffmpeg` on the `PATH`.
+
+### Reconstruction
+
+`reconstruct` (module `Scan3D.Reconstruct`) turns a `FrameSet` into a `Reconstruction` by
+shelling COLMAP, or GLOMAP for the mapping stage, through `System.Process.Argv` (an argument
+vector, never a shell). It runs the stages in order: feature extraction, matching, incremental
+mapping, undistortion, dense reconstruction and meshing. The `Reconstruction` names a mesh, a
+sparse point cloud and the camera poses, for example from a `FrameSet` of overlapping sharp
+frames.
+
+Each stage writes a flag file in the working directory, so a retry skips a finished stage: if the
+feature-extraction flag already exists, that stage is not run again. A failed stage fails with an
+error that names the stage and the tool, for example the mapping stage and COLMAP, followed by the
+last lines of its stderr. Only the frames of the `FrameSet` are read (each must be under the working
+directory); if the frame set or the mapper changes, the results that depend on it are discarded and
+rerun. No time limit is set, since dense reconstruction can take hours.
+
+`scan3d reconstruct WORKDIR` runs the reconstruction, writes the `Reconstruction` and reports the
+mesh path. It needs `colmap` on the `PATH`.
+
+### Mesh cleaning
+
+`cleanMesh` (module `Scan3D.Mesh`) turns a `Reconstruction` into a `CleanedMesh` through a
+delegated mesh tool (a PyMeshLab script), run through `System.Process.Argv` (an argument vector,
+never a shell). It decimates the mesh, orients its faces coherently, closes its holes and rescales
+it. For example, a noisy mesh with a hole comes out decimated, oriented and watertight. The
+`CleanedMesh` carries the mesh path, the scale factor and the unit.
+
+The metric scale (module `Scan3D.Mesh.Scale`) comes from an ArUco marker of a known size, for
+example 100 mm, detected in the frames with OpenCV. The camera poses place the four corners of the
+marker in the mesh units, and the factor that makes the marker side equal to its real size turns
+the mesh units into metres. When no ArUco marker is detected in the frames, `cleanMesh` fails with
+an error that names the missing ArUco marker, and no `CleanedMesh` is written.
+
+`scan3d clean WORKDIR` runs the cleaning, writes the `CleanedMesh` to `cleaned-mesh.txt` in the
+working directory and reports the scale. It needs `colmap` and a Python 3 with `opencv` (ArUco) and
+`pymeshlab` on the `PATH`.
 
 ## Exporting OpenSCAD
 
@@ -37,8 +149,8 @@ unit of the mesh, a body that imports the mesh, and a parameter list that expose
 parametric object. The output is deterministic: the same `CleanedMesh` always produces the same file.
 
 ```openscad
-// unit: millimetres
-scale_factor = 1.25
+// unit: metres
+scale_factor = 0.137
 import("model.stl");
 
 translate_offset = [0, 0, 0]
@@ -61,8 +173,8 @@ The renderer is assembled from small pieces in `Scan3D.OpenSCAD`: `scadString` a
 format Haskell values as OpenSCAD literals, `meshRef` names the mesh, `renderScad` renders the file
 to a `String`, and `exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()` writes it.
 
-The `scan3d` command has an `openscad` sub-command. It reads `<dir>/cleaned-mesh.txt` and writes
-`<dir>/model.scad`, reporting the path it wrote. A missing record fails and names the file.
+`scan3d openscad WORKDIR` reads `<dir>/cleaned-mesh.txt`, writes `<dir>/model.scad` and reports the
+path it wrote. A missing record fails and names the file.
 
 ## Build and test
 
