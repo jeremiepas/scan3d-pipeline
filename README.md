@@ -150,14 +150,23 @@ parametric object. The output is deterministic: the same `CleanedMesh` always pr
 
 ```openscad
 // unit: metres
-scale_factor = 0.137
-import("model.stl");
+scale_factor = 0.137;
+translate_offset = [0, 0, 0];
+bbox_size = undef;
+cut_z_min = undef;
+cut_z_max = undef;
+cut_extent = 1000;
 
-translate_offset = [0, 0, 0]
-bbox_size = undef
-cut_z_min = undef
-cut_z_max = undef
-cut_extent = 1000
+difference()
+{
+  intersection()
+  {
+    translate(translate_offset) scale(scale_factor) import("model.ply");
+    if (!is_undef(bbox_size)) cube(bbox_size, center = true);
+  }
+  if (!is_undef(cut_z_min)) translate([0, 0, cut_z_min - cut_extent / 2]) cube(cut_extent, center = true);
+  if (!is_undef(cut_z_max)) translate([0, 0, cut_z_max + cut_extent / 2]) cube(cut_extent, center = true);
+}
 ```
 
 The primitives are named parameters with fixed defaults:

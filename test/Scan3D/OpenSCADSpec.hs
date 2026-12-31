@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module Scan3D.OpenSCADSpec (spec) where
 
 import qualified Data.Text as T
@@ -167,6 +169,16 @@ spec = do
     it "carries the mesh scale in the body" $ do
       let file = renderScad "path/mesh.stl" mm
       T.isInfixOf "scale(scale_factor)" (bodyText file) `shouldBe` True
+
+  describe "the cutting planes" $ do
+    let mm = CleanedMesh { cleanedMesh = "mesh/clean.stl", cleanedScale = 1.0, cleanedUnit = Metres }
+    it "subtracts the slab below cut_z_min and adds the one above cut_z_max" $ do
+      let ls = T.lines (renderScad "mesh/clean.stl" mm)
+          slab name = case filter (T.isInfixOf ("is_undef(" <> name <> "))")) ls of
+            [l] -> l
+            _ -> T.empty
+      slab "cut_z_min" `shouldSatisfy` T.isInfixOf "cut_z_min - cut_extent / 2"
+      slab "cut_z_max" `shouldSatisfy` T.isInfixOf "cut_z_max + cut_extent / 2"
 
   describe "exportOpenSCAD" $ do
     it "writes a parametric file for a cleaned mesh" $ do

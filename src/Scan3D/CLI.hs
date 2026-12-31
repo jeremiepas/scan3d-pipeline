@@ -19,6 +19,7 @@ module Scan3D.CLI
   , runOpenScad
   ) where
 
+import Control.Exception (IOException, try)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (probe, renderProbeError)
@@ -184,5 +185,9 @@ runOpenScad dir =
     Left e -> pure (Left e)
     Right m -> do
       let scadPath = dir </> scadFile
-      exportOpenSCAD m scadPath
-      pure (Right scadPath)
+      -- 'exportOpenSCAD' throws when the record names a reference the lexer cannot quote; the
+      -- contract of this runner is a Left, so the exception is caught here.
+      written <- try (exportOpenSCAD m scadPath) :: IO (Either IOException ())
+      pure $ case written of
+        Left e -> Left ("cannot export OpenSCAD: " <> T.pack (show e))
+        Right () -> Right scadPath

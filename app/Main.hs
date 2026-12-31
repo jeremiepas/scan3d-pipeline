@@ -48,8 +48,7 @@ main = do
     Right (CmdOpenScad w) ->
       runOpenScad w >>= \case
         Left e -> die' e
-        Right report -> TIO.putStrLn report
-    Right c -> die' ("not implemented yet: " <> T.pack (show c))
+        Right report -> TIO.putStrLn (T.pack report)
   where
     die' t = TIO.hPutStrLn stderr t >> exitFailure
 
