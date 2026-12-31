@@ -10,20 +10,47 @@ import Scan3D.OpenSCAD
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
--- The body line of a generated @.scad@ file: apply the scale and the translate by the user-editable
--- parameter names, then import the mesh, whose path is quoted by 'scadString'. It is the body that
--- 'renderScad' emits (see 'Scan3D.OpenSCAD.renderScad').
-importBody :: FilePath -> T.Text
-importBody ref =
-  T.concat
-    [ "translate(translate_offset) scale(scale_factor) import("
-    , fromRight (T.pack ['"', '"']) (scadString ref)
-    , ");"
+-- The body of a generated @.scad@ file: apply the scale and the translate by the user-editable
+-- parameter names, then import the mesh, and clip the result to the bounding box and the cutting
+-- planes. Each clip is guarded by `if (!is_undef(…))`. It is the body that 'renderScad' emits (see
+-- 'Scan3D.OpenSCAD.renderScad').
+bodyOf :: FilePath -> T.Text
+bodyOf ref =
+  T.intercalate "\n"
+    [ "difference()"
+    , "{"
+    , "  intersection()"
+    , "  {"
+    , "    translate(translate_offset) scale(scale_factor) import(" <> fromRight (T.pack ['"', '"']) (scadString ref) <> ");"
+    , "    if (!is_undef(bbox_size)) cube(bbox_size, center = true);"
+    , "  }"
+    , "  if (!is_undef(cut_z_min)) translate(0, 0, cut_z_min - cut_extent / 2) cube(cut_extent, center = true);"
+    , "  if (!is_undef(cut_z_max)) translate(0, 0, cut_z_max + cut_extent / 2) cube(cut_extent, center = true);"
+    , "}"
     ]
 
 -- The indices of the lines two rendered files differ on (the lines are in a fixed order).
 diffLines :: T.Text -> T.Text -> [Int]
 diffLines a b = [ i | (i, (x, y)) <- zip [0 :: Int ..] (zip (T.lines a) (T.lines b)), x /= y ]
+
+-- The parameter names, in the fixed order they are assigned: the scale, the translate, the bounding
+-- box, the two cutting planes and the cutting extent.
+paramNames :: [T.Text]
+paramNames =
+  [ "scale_factor", "translate_offset", "bbox_size", "cut_z_min", "cut_z_max", "cut_extent" ]
+
+-- The name at the start of a line, for the assignment checks: the leading spaces dropped, up to the
+-- first space, so `scale_factor = 1;` gives `scale_factor` and a body line gives its keyword.
+lineName :: T.Text -> T.Text
+lineName = T.takeWhile (/= ' ') . T.dropWhile (== ' ')
+
+-- The parameter names of the file, the six lines after the header, in order.
+assignedNames :: T.Text -> [T.Text]
+assignedNames = map lineName . take 6 . drop 1 . T.lines
+
+-- The body of the file, the lines after the six parameter assignments.
+bodyText :: T.Text -> T.Text
+bodyText = T.unlines . drop 7 . T.lines
 
 main :: IO ()
 main = hspec $ do
@@ -100,7 +127,7 @@ main = hspec $ do
             , "cut_z_min = undef;"
             , "cut_z_max = undef;"
             , "cut_extent = 1000;"
-            , importBody "path/mesh.stl"
+            , bodyOf "path/mesh.stl"
             ]
       renderScad "path/mesh.stl" mm `shouldBe` expected
     it "names metres in the header" $ do
@@ -112,7 +139,7 @@ main = hspec $ do
             , "cut_z_min = undef;"
             , "cut_z_max = undef;"
             , "cut_extent = 1000;"
-            , importBody "path/mesh.stl"
+            , bodyOf "path/mesh.stl"
             ]
       renderScad "path/mesh.stl" mMetre `shouldBe` expected
     it "renders the same record into the same text" $ do
@@ -120,7 +147,7 @@ main = hspec $ do
     it "differs only on the import line when the mesh path differs" $ do
       let a = renderScad "path/a.stl" mm { cleanedMesh = "path/a.stl" }
           b = renderScad "path/b.stl" mm { cleanedMesh = "path/b.stl" }
-      diffLines a b `shouldBe` [7]
+      diffLines a b `shouldBe` [11]
     it "differs only on the scale_factor line when the scale factor differs" $ do
       let a = renderScad "path/mesh.stl" mm
           b = renderScad "path/mesh.stl" mm { cleanedScale = 1.5 }
@@ -129,6 +156,19 @@ main = hspec $ do
       let a = renderScad "path/mesh.stl" mm
           b = renderScad "path/mesh.stl" mm { cleanedUnit = Metres }
       diffLines a b `shouldBe` [0]
+
+  describe "parametric parameters" $ do
+    let mm = CleanedMesh { cleanedMesh = "path/mesh.stl", cleanedScale = 1.0, cleanedUnit = Millimetres }
+    it "assigns each parameter once, in the fixed order" $ do
+      let file = renderScad "path/mesh.stl" mm
+      assignedNames file `shouldBe` paramNames
+      all (\n -> length (filter (\line -> lineName line == n) (T.lines file)) == 1) paramNames `shouldBe` True
+    it "uses each parameter in the body" $ do
+      let file = renderScad "path/mesh.stl" mm
+      all (`T.isInfixOf` bodyText file) paramNames `shouldBe` True
+    it "carries the mesh scale in the body" $ do
+      let file = renderScad "path/mesh.stl" mm
+      T.isInfixOf "scale(scale_factor)" (bodyText file) `shouldBe` True
 
   describe "exportOpenSCAD" $ do
     it "writes a parametric file for a millimetre mesh" $ do
@@ -145,7 +185,7 @@ main = hspec $ do
               , "cut_z_min = undef;"
               , "cut_z_max = undef;"
               , "cut_extent = 1000;"
-              , importBody "mesh/clean.stl"
+              , bodyOf "mesh/clean.stl"
               ]
         contents `shouldBe` expected
     it "is deterministic" $ do

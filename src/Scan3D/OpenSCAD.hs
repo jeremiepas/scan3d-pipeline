@@ -46,15 +46,24 @@ renderScad ref cm =
   where
     scaleOf = fromRight "0" . scadNumber . cleanedScale
 
-    -- The body imports the mesh and applies the scale and the translate, by the parameter names
-    -- the user edits, assigned once in the block above with their fixed defaults. The default file
-    -- renders the scaled mesh unchanged, and OpenSCAD applies what the user edits: the factor value
+    -- The body imports the mesh and applies every parameter the user edits, each by its name assigned
+    -- once in the block above with its fixed default. It scales and translates the imported mesh, then
+    -- clips it to a centred cube of the bounding box, and subtracts a centred cube of the cutting extent
+    -- below `cut_z_min` and one above `cut_z_max`; each clip is guarded by `if (!is_undef(…))`, so with
+    -- the default `undef` parameters the body renders the scaled mesh unchanged. The factor value
     -- appears only on the scale_factor line, so a diff shows only what changed.
     body =
-      T.concat
-        [ "translate(translate_offset) scale(scale_factor) import("
-        , fromRight (T.pack ['"', '"']) (scadString ref)
-        , ");"
+      T.intercalate "\n"
+        [ "difference()"
+        , "{"
+        , "  intersection()"
+        , "  {"
+        , "    translate(translate_offset) scale(scale_factor) import(" <> fromRight (T.pack ['"', '"']) (scadString ref) <> ");"
+        , "    if (!is_undef(bbox_size)) cube(bbox_size, center = true);"
+        , "  }"
+        , "  if (!is_undef(cut_z_min)) translate(0, 0, cut_z_min - cut_extent / 2) cube(cut_extent, center = true);"
+        , "  if (!is_undef(cut_z_max)) translate(0, 0, cut_z_max + cut_extent / 2) cube(cut_extent, center = true);"
+        , "}"
         ]
 
 -- | The label of a unit in the header, the full word the header names: @metres@, @millimetres@.
