@@ -16,14 +16,17 @@ module Scan3D.CLI
   , runFrames
   , runReconstruct
   , runClean
+  , runOpenScad
   ) where
 
+import Control.Exception (IOException, try)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Frames (FrameSet (..), extractFrames, readFrameSet, renderFramesError, writeFrameSet)
-import Scan3D.Mesh (CleanConfig (..), CleanedMesh (..), cleanedFile, cleanMesh)
+import Scan3D.Mesh (CleanConfig (..), CleanedMesh (..), cleanedFile, cleanMesh, readCleaned)
 import Scan3D.Mesh.Scale (Unit (Metres))
+import Scan3D.OpenSCAD (exportOpenSCAD)
 import Scan3D.Reconstruct (Mapper (..), Reconstruction (..), readReconstruction, reconstruct, renderReconstructError, writeReconstruction)
 import System.Directory (makeAbsolute)
 import System.FilePath ((</>))
@@ -168,3 +171,23 @@ runClean work =
   where
     cfg = CleanConfig 100 "DICT_4X4_50" Nothing 500 30
     unitText Metres = "metres"
+
+-- | The name of the @.scad@ file the OpenSCAD stage writes in the working directory.
+scadFile :: FilePath
+scadFile = "model.scad"
+
+-- | The @openscad@ sub-command: read the cleaned-mesh record @\<dir\>\/cleaned-mesh.txt@ and render
+-- the @.scad@ file of the record with 'exportOpenSCAD' at @\<dir\>\/model.scad@. A missing or
+-- unreadable record is an error naming the file.
+runOpenScad :: FilePath -> IO (Either Text FilePath)
+runOpenScad dir =
+  readCleaned dir >>= \case
+    Left e -> pure (Left e)
+    Right m -> do
+      let scadPath = dir </> scadFile
+      -- 'exportOpenSCAD' throws when the record names a reference the lexer cannot quote; the
+      -- contract of this runner is a Left, so the exception is caught here.
+      written <- try (exportOpenSCAD m scadPath) :: IO (Either IOException ())
+      pure $ case written of
+        Left e -> Left ("cannot export OpenSCAD: " <> T.pack (show e))
+        Right () -> Right scadPath

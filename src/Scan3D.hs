@@ -33,6 +33,12 @@
 -- detected in the frames: the mesh is rescaled so its units are metres. When no
 -- marker is found, cleaning fails with an error that names the ArUco marker. The
 -- @CleanedMesh@ carries the mesh path, the scale factor and the unit.
+--
+-- OpenSCAD export (\"Scan3D.OpenSCAD\") renders a @CleanedMesh@ into a @.scad@ file: a header
+-- that names the unit, a body that imports the mesh, and named parameters that expose the scale,
+-- the position, the bounding box and the cutting planes of the object.
+--
+-- See the README at <https://github.com/jeremiepas/scan3d-pipeline#readme>.
 module Scan3D
   (
   ) where

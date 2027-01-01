@@ -8,7 +8,7 @@ module Main (main) where
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runClean, runFrames, runReconstruct, runScan)
+import Scan3D.CLI (Command (..), Stage (..), parseCommand, renderCliError, runClean, runFrames, runOpenScad, runReconstruct, runScan)
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Validation (defaultThresholds, renderValidationError, validate)
 import Scan3D.VideoSource (VideoSource (..))
@@ -45,7 +45,10 @@ main = do
       runClean w >>= \case
         Left e -> die' e
         Right report -> TIO.putStrLn report
-    Right c -> die' ("not implemented yet: " <> T.pack (show c))
+    Right (CmdOpenScad w) ->
+      runOpenScad w >>= \case
+        Left e -> die' e
+        Right report -> TIO.putStrLn (T.pack report)
   where
     die' t = TIO.hPutStrLn stderr t >> exitFailure
 

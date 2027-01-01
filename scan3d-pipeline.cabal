@@ -44,6 +44,7 @@ library
                     Scan3D.Frames
                     Scan3D.Mesh
                     Scan3D.Mesh.Scale
+                    Scan3D.OpenSCAD
                     Scan3D.Reconstruct
                     Scan3D.Validation
                     Scan3D.VideoSource
@@ -76,6 +77,7 @@ test-suite spec
                     Scan3D.Mesh.CleanedSpec
                     Scan3D.Mesh.ScaleSpec
                     Scan3D.MeshSpec
+                    Scan3D.OpenSCADSpec
                     Scan3D.ReconstructSpec
                     Scan3D.ValidationSpec
                     Scan3D.VideoSourceSpec

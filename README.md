@@ -32,6 +32,20 @@ main =
     Right cmd -> print cmd
 ```
 
+Export a cleaned mesh as parametric OpenSCAD code, without a video:
+
+```haskell
+import Scan3D.Mesh (CleanedMesh (..))
+import Scan3D.Mesh.Scale (Unit (Metres))
+import Scan3D.OpenSCAD (exportOpenSCAD)
+
+main :: IO ()
+main = exportOpenSCAD (CleanedMesh "model.ply" 0.137 Metres) "model.scad"
+```
+
+The record carries the cleaned mesh, the factor that took it to a metric scale and the unit, so
+`exportOpenSCAD` always knows what the coordinates mean.
+
 ## Command line
 
 The `scan3d` executable runs the pipeline from a shell. It needs `ffprobe` (from FFmpeg) on
@@ -127,6 +141,49 @@ an error that names the missing ArUco marker, and no `CleanedMesh` is written.
 `scan3d clean WORKDIR` runs the cleaning, writes the `CleanedMesh` to `cleaned-mesh.txt` in the
 working directory and reports the scale. It needs `colmap` and a Python 3 with `opencv` (ArUco) and
 `pymeshlab` on the `PATH`.
+
+## Exporting OpenSCAD
+
+`exportOpenSCAD` renders a `CleanedMesh` into a `.scad` file. The file has a header that names the
+unit of the mesh, a body that imports the mesh, and a parameter list that exposes the mesh as a
+parametric object. The output is deterministic: the same `CleanedMesh` always produces the same file.
+
+```openscad
+// unit: metres
+scale_factor = 0.137;
+translate_offset = [0, 0, 0];
+bbox_size = undef;
+cut_z_min = undef;
+cut_z_max = undef;
+cut_extent = 1000;
+
+difference()
+{
+  intersection()
+  {
+    translate(translate_offset) scale(scale_factor) import("model.ply");
+    if (!is_undef(bbox_size)) cube(bbox_size, center = true);
+  }
+  if (!is_undef(cut_z_min)) translate([0, 0, cut_z_min - cut_extent / 2]) cube(cut_extent, center = true);
+  if (!is_undef(cut_z_max)) translate([0, 0, cut_z_max + cut_extent / 2]) cube(cut_extent, center = true);
+}
+```
+
+The primitives are named parameters with fixed defaults:
+
+- `translate_offset = [0, 0, 0]` positions the object.
+- `bbox_size = undef` sets the bounding box.
+- `cut_z_min = undef` and `cut_z_max = undef` are the lower and upper cutting planes.
+- `cut_extent = 1000` is the cutting extent.
+
+A parameter that is `undef` is not applied; the body guards each one with `is_undef`.
+
+The renderer is assembled from small pieces in `Scan3D.OpenSCAD`: `scadString` and `scadNumber`
+format Haskell values as OpenSCAD literals, `meshRef` names the mesh, `renderScad` renders the file
+to a `String`, and `exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()` writes it.
+
+`scan3d openscad WORKDIR` reads `<dir>/cleaned-mesh.txt`, writes `<dir>/model.scad` and reports the
+path it wrote. A missing record fails and names the file.
 
 ## Build and test
 
