@@ -11,9 +11,12 @@ import Data.List (isSuffixOf)
 import Data.Text qualified as T
 import Scan3D.CLI
 import Scan3D.Frames (Frame (..), FrameSet (..), readFrameSet, writeFrameSet)
+import Scan3D.Granulometry (SizeDistribution (..), readSizeDistribution)
+import Scan3D.Mesh (CleanedMesh (..), writeCleaned)
+import Scan3D.Mesh.Scale (Unit (Metres))
 import Scan3D.Reconstruct (Reconstruction (..), readReconstruction)
 import System.Directory
-  ( createDirectoryIfMissing, getPermissions, getTemporaryDirectory, removeDirectoryRecursive
+  ( createDirectoryIfMissing, getPermissions, getTemporaryDirectory, removeDirectoryRecursive, removePathForcibly
   , setOwnerExecutable, setPermissions
   )
 import System.Environment (getEnv, setEnv)
@@ -23,7 +26,50 @@ import Test.Hspec
 
 -- | The scenarios of the requirement "Sub-command dispatch".
 spec :: Spec
-spec = parseSpec >> scanSpec >> framesSpec >> reconstructSpec
+spec = parseSpec >> scanSpec >> framesSpec >> reconstructSpec >> granulometrySpec
+
+-- | The optional @granulometry@ sub-command: it is parsed, it is off in the @scan@ chain, and it reports
+-- D10, D50 and D90 of the grains a stub segmentation tool prints.
+granulometrySpec :: Spec
+granulometrySpec = describe "granulometry sub-command" $ do
+  it "is parsed with a working directory and is not a stage of scan" $ do
+    parseCommand ["granulometry", "w"] `shouldBe` Right (CmdGranulometry "w")
+    parseCommand ["granulometry"] `shouldBe` Left (BadArguments "granulometry")
+    length scanPlan `shouldBe` 5
+  it "reports D10, D50 and D90 and writes the distribution" $
+    bracket setup teardown $ \(root, work) -> do
+      _ <- writeCleaned work (CleanedMesh (root ++ "/mesh.ply") 1 Metres)
+      runGranulometry work >>= \case
+        Left e -> expectationFailure (T.unpack e)
+        Right report -> do
+          report `shouldSatisfy` T.isInfixOf "3 grains"
+          report `shouldSatisfy` T.isInfixOf "D10"
+          report `shouldSatisfy` T.isInfixOf "D50"
+          report `shouldSatisfy` T.isInfixOf "D90"
+      readSizeDistribution (work ++ "/" ++ distributionFile) >>= \case
+        Left e -> expectationFailure e
+        Right d -> sdD50 d `shouldSatisfy` (\x -> abs (x - 24 ** (1 / 3)) < 1e-9)
+  it "fails when there is no cleaned-mesh record" $
+    bracket setup teardown $ \(_, work) ->
+      runGranulometry (work ++ "/missing") >>= (`shouldSatisfy` either (const True) (const False))
+  where
+    setup = do
+      tmp <- getTemporaryDirectory
+      pid <- getCurrentPid
+      let root = tmp ++ "/scan3d-cli-grains-spec-" ++ show pid
+          tool = root ++ "/scan3d-grains"
+      removePathForcibly root
+      createDirectoryIfMissing True (root ++ "/work")
+      writeFile tool (unlines ["#!/bin/sh", "printf '2 3 4\\n2 3 4\\n2 3 4\\n'"])
+      p <- getPermissions tool
+      setPermissions tool (setOwnerExecutable True p)
+      oldPath <- getEnv "PATH"
+      setEnv "PATH" (root ++ ":" ++ oldPath)
+      pure (root, root ++ "/work") <* pure oldPath
+    teardown (root, _) = do
+      path <- getEnv "PATH"
+      setEnv "PATH" (drop (length root + 1) path)
+      removePathForcibly root
 
 -- | The @frames@ sub-command: it writes the frame set and reports the kept and dropped counts.
 framesSpec :: Spec

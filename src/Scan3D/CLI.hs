@@ -17,6 +17,8 @@ module Scan3D.CLI
   , runReconstruct
   , runClean
   , runOpenScad
+  , distributionFile
+  , runGranulometry
   ) where
 
 import Control.Exception (IOException, try)
@@ -24,6 +26,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.CLI.Probe (probe, renderProbeError)
 import Scan3D.Frames (FrameSet (..), extractFrames, readFrameSet, renderFramesError, writeFrameSet)
+import Scan3D.Granulometry (Grain (..), SizeDistribution (..), granulometry, sizeDistribution, writeSizeDistribution)
 import Scan3D.Mesh (CleanConfig (..), CleanedMesh (..), cleanedFile, cleanMesh, readCleaned)
 import Scan3D.Mesh.Scale (Unit (Metres))
 import Scan3D.OpenSCAD (exportOpenSCAD)
@@ -42,6 +45,9 @@ data Command
     -- close, rescale to metres).
     CmdClean FilePath
   | CmdOpenScad FilePath
+  | -- | @granulometry WORKDIR@: optional, never run by @scan@; segment the grains of the cleaned mesh
+    -- and report D10, D50 and D90.
+    CmdGranulometry FilePath
   | CmdScan FilePath FilePath
   deriving stock (Eq, Show)
 
@@ -57,7 +63,7 @@ data CliError
 
 -- | The names of the sub-commands, in the order of the chain.
 validCommands :: [Text]
-validCommands = ["probe", "frames", "reconstruct", "clean", "openscad", "scan"]
+validCommands = ["probe", "frames", "reconstruct", "clean", "openscad", "granulometry", "scan"]
 
 -- | Parse the arguments of @scan3d@ (the sub-command first). It is case-sensitive.
 parseCommand :: [Text] -> Either CliError Command
@@ -68,6 +74,7 @@ parseCommand (name : args) = case (name, map T.unpack args) of
   ("reconstruct", [d]) -> Right (CmdReconstruct d)
   ("clean", [d]) -> Right (CmdClean d)
   ("openscad", [d]) -> Right (CmdOpenScad d)
+  ("granulometry", [d]) -> Right (CmdGranulometry d)
   ("scan", [v, d]) -> Right (CmdScan v d)
   _
     | name `elem` validCommands -> Left (BadArguments name)
@@ -191,3 +198,28 @@ runOpenScad dir =
       pure $ case written of
         Left e -> Left ("cannot export OpenSCAD: " <> T.pack (show e))
         Right () -> Right scadPath
+
+-- | The name of the size-distribution file the @granulometry@ sub-command writes in the working directory.
+distributionFile :: FilePath
+distributionFile = "size-distribution.json"
+
+-- | The optional @granulometry@ sub-command (not part of 'scanPlan'): read the cleaned-mesh record of
+-- the working directory, segment its grains with 'granulometry', write the size distribution to
+-- @\<dir\>\/size-distribution.json@ and report the grain count and D10, D50, D90 (in metres).
+runGranulometry :: FilePath -> IO (Either Text Text)
+runGranulometry dir =
+  readCleaned dir >>= \case
+    Left e -> pure (Left e)
+    Right cm ->
+      granulometry cm >>= \case
+        Left e -> pure (Left e)
+        Right grains -> case sizeDistribution (map grainDiameter grains) of
+          Left e -> pure (Left ("no size distribution: " <> T.pack (show e)))
+          Right d -> do
+            let file = dir </> distributionFile
+            writeSizeDistribution file d
+            pure . Right $
+              T.pack (show (length grains)) <> " grains; D10 " <> num (sdD10 d) <> " m, D50 " <> num (sdD50 d)
+                <> " m, D90 " <> num (sdD90 d) <> " m; size distribution written to " <> T.pack file
+  where
+    num = T.pack . show
