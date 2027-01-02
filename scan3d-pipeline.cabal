@@ -42,6 +42,7 @@ library
                     Scan3D.CLI
                     Scan3D.CLI.Probe
                     Scan3D.Frames
+                    Scan3D.Granulometry
                     Scan3D.Mesh
                     Scan3D.Mesh.Scale
                     Scan3D.OpenSCAD
