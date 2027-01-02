@@ -38,6 +38,12 @@
 -- that names the unit, a body that imports the mesh, and named parameters that expose the scale,
 -- the position, the bounding box and the cutting planes of the object.
 --
+-- Granulometry (@Scan3D.Granulometry@) is an optional step, off by default. It segments the grains of
+-- a @CleanedMesh@ through a delegated tool, run through an argument vector (never a shell), and gives
+-- each grain an equivalent sieve diameter, the cube root of its three axis lengths. The
+-- @SizeDistribution@ reports the cumulative size curve and D10, D50 and D90 (type 7 quantiles of the
+-- diameters). The @granulometry@ sub-command reports them.
+--
 -- See the README at <https://github.com/jeremiepas/scan3d-pipeline#readme>.
 module Scan3D
   (

@@ -185,6 +185,26 @@ to a `String`, and `exportOpenSCAD :: CleanedMesh -> FilePath -> IO ()` writes i
 `scan3d openscad WORKDIR` reads `<dir>/cleaned-mesh.txt`, writes `<dir>/model.scad` and reports the
 path it wrote. A missing record fails and names the file.
 
+## Granulometry
+
+`granulometry` (module `Scan3D.Granulometry`) measures the grains of a `CleanedMesh`, a metric mesh
+of a pile of pebbles. It is optional and off by default. It segments the mesh into grains through a
+delegated tool, run through `System.Process.Argv` (an argument vector, never a shell), by curvature
+thresholding or a watershed. For example, a mesh of a pile of pebbles comes out as one grain per
+pebble.
+
+Each grain gets an equivalent sieve diameter, the cube root of the product of its three axis lengths
+`(a·b·c)^(1/3)`. A grain with axes 2, 4 and 8 has a diameter of 4. A grain with a non-positive axis
+fails with `NonPositiveAxis`, which names the axis (`data Axis = A | B | C`) and its value.
+
+The `SizeDistribution` record holds the per-grain diameters, the cumulative size curve, and D10, D50
+and D90, the diameters under which 10%, 50% and 90% of the grains fall. The quantiles use the type 7
+rule (linear interpolation between the sorted diameters). For the diameters 1 to 10 mm, D10 is 1.9 mm,
+D50 is 5.5 mm and D90 is 9.1 mm.
+
+`scan3d granulometry WORKDIR` runs the segmentation and reports D10, D50 and D90. It needs the
+segmentation tool on the `PATH`; the tool is not provided by this library.
+
 ## Build and test
 
 The compiler and cabal are pinned with [devenv](https://devenv.sh):
