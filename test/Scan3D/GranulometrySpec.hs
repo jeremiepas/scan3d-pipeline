@@ -54,3 +54,11 @@ spec = describe "granulometry" $ do
     fmap (\d -> abs (d - 4) < 1e-9) (sieveDiameter (2, 4, 8)) `shouldBe` Right True
   it "names the first bad axis" $
     sieveDiameter (1, -1, 1) `shouldBe` Left (NonPositiveAxis B (-1))
+  it "names axes A and C too" $ do
+    sieveDiameter (0, 1, 1) `shouldBe` Left (NonPositiveAxis A 0)
+    sieveDiameter (1, 1, -2) `shouldBe` Left (NonPositiveAxis C (-2))
+  it "gives the side of a cube, whatever the order of the axes, and scales" $ do
+    let close x = either (const False) (\d -> abs (d - x) <= 1e-9 * x)
+    close 3 (sieveDiameter (3, 3, 3)) `shouldBe` True
+    mapM_ (\ax -> close (24 ** (1 / 3)) (sieveDiameter ax) `shouldBe` True) [(2, 3, 4), (4, 2, 3), (3, 4, 2)]
+    close 4000 (sieveDiameter (2000, 4000, 8000)) `shouldBe` True
