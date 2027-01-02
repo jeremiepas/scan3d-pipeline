@@ -17,9 +17,18 @@ module Scan3D.Granulometry
   , segmentationTool
   , parseGrains
   , granulometry
+  , DistError (..)
+  , quantile
+  , cumulative
+  , SizeDistribution (..)
+  , sizeDistribution
+  , writeSizeDistribution
+  , readSizeDistribution
   ) where
 
+import Data.Aeson (FromJSON (..), ToJSON (..), eitherDecodeFileStrict, encodeFile, object, withObject, (.:), (.=))
 import Data.Char (isSpace)
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Scan3D.Mesh (CleanedMesh (..))
@@ -85,3 +94,73 @@ granulometry cm =
     tailOf err =
       let ls = T.lines (T.strip err)
        in if null ls then "" else ": " <> T.intercalate "\n" (drop (length ls - 5) ls)
+
+-- | Why a quantile or a distribution cannot be computed.
+data DistError
+  = -- | There is no grain.
+    NoGrains
+  | -- | A fraction outside @[0, 1]@ (or not a number).
+    BadFraction Double
+  deriving stock (Eq, Show)
+
+-- | The quantile of fraction @p@ of the diameters, by linear interpolation between order statistics
+-- (Hyndman–Fan type 7): with the sorted diameters @x₀ ≤ … ≤ xₙ₋₁@ and @h = (n−1)·p@, it is
+-- @x⌊h⌋ + (h − ⌊h⌋)·(x⌊h⌋+1 − x⌊h⌋)@. An empty list is 'NoGrains', a @p@ outside @[0, 1]@ is
+-- 'BadFraction'.
+quantile :: Double -> [Double] -> Either DistError Double
+quantile p xs
+  | not (p >= 0 && p <= 1) = Left (BadFraction p)
+  | null xs = Left NoGrains
+  | otherwise =
+      let sorted = sort xs
+          h = fromIntegral (length sorted - 1) * p
+          i = floor h :: Int
+          lo = sorted !! i
+       in Right $ case drop (i + 1) sorted of
+            hi : _ -> lo + (h - fromIntegral i) * (hi - lo)
+            [] -> lo
+
+-- | The cumulative size curve: the sorted diameters, each paired with the fraction @(i+1)/n@ of the
+-- grains at most that size (@i@ counted from 0). Ties are kept.
+cumulative :: [Double] -> [(Double, Double)]
+cumulative xs = zip (sort xs) [fromIntegral i / n | i <- [1 .. length xs]]
+  where
+    n = fromIntegral (length xs) :: Double
+
+-- | The size distribution of a set of grains.
+data SizeDistribution = SizeDistribution
+  { sdDiameters :: [Double]
+  -- ^ The equivalent sieve diameter of every grain, in the order given.
+  , sdCurve :: [(Double, Double)]
+  -- ^ The cumulative curve, see 'cumulative'.
+  , sdD10 :: Double
+  -- ^ The diameter under which 10 % of the grains fall.
+  , sdD50 :: Double
+  -- ^ The median diameter.
+  , sdD90 :: Double
+  -- ^ The diameter under which 90 % of the grains fall.
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON SizeDistribution where
+  toJSON (SizeDistribution ds c a b d) =
+    object ["diameters" .= ds, "curve" .= c, "d10" .= a, "d50" .= b, "d90" .= d]
+
+instance FromJSON SizeDistribution where
+  parseJSON = withObject "SizeDistribution" $ \o ->
+    SizeDistribution <$> o .: "diameters" <*> o .: "curve" <*> o .: "d10" <*> o .: "d50" <*> o .: "d90"
+
+-- | The size distribution of the given diameters: the curve, D10, D50 and D90. No diameter is
+-- 'NoGrains'.
+sizeDistribution :: [Double] -> Either DistError SizeDistribution
+sizeDistribution ds =
+  SizeDistribution ds (cumulative ds) <$> quantile 0.1 ds <*> quantile 0.5 ds <*> quantile 0.9 ds
+
+-- | Write a 'SizeDistribution' as JSON to the given file.
+writeSizeDistribution :: FilePath -> SizeDistribution -> IO ()
+writeSizeDistribution = encodeFile
+
+-- | Read the 'SizeDistribution' written by 'writeSizeDistribution'. A missing or malformed file is a
+-- @Left@ carrying the reason.
+readSizeDistribution :: FilePath -> IO (Either String SizeDistribution)
+readSizeDistribution = eitherDecodeFileStrict

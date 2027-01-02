@@ -62,3 +62,33 @@ spec = describe "granulometry" $ do
     close 3 (sieveDiameter (3, 3, 3)) `shouldBe` True
     mapM_ (\ax -> close (24 ** (1 / 3)) (sieveDiameter ax) `shouldBe` True) [(2, 3, 4), (4, 2, 3), (3, 4, 2)]
     close 4000 (sieveDiameter (2000, 4000, 8000)) `shouldBe` True
+  describe "size distribution" $ do
+    let close x y = abs (x - y) <= 1e-9 * max 1 (abs y)
+    it "gives D10, D50, D90 of the diameters 1..10 mm" $ do
+      fmap (\d -> (close (sdD10 d) 1.9, close (sdD50 d) 5.5, close (sdD90 d) 9.1)) (sizeDistribution [1 .. 10])
+        `shouldBe` Right (True, True, True)
+      fmap (\d -> (close (sdD10 d) 1.9, close (sdD50 d) 5.5, close (sdD90 d) 9.1)) (sizeDistribution [10, 9 .. 1])
+        `shouldBe` Right (True, True, True)
+    it "handles the edge cases of the quantile" $ do
+      fmap (\d -> (sdD10 d, sdD50 d, sdD90 d)) (sizeDistribution [7]) `shouldBe` Right (7, 7, 7)
+      quantile 0.5 [1, 2, 3] `shouldBe` Right 2
+      quantile 0 [1 .. 10] `shouldBe` Right 1
+      quantile 1 [1 .. 10] `shouldBe` Right 10
+      quantile 0.5 [] `shouldBe` Left NoGrains
+      quantile 1.5 [1, 2] `shouldBe` Left (BadFraction 1.5)
+    it "builds a sorted cumulative curve in (0, 1]" $ do
+      cumulative [3, 1, 2] `shouldBe` [(1, 1 / 3), (2, 2 / 3), (3, 1)]
+      cumulative [5, 5] `shouldBe` [(5, 0.5), (5, 1)]
+      cumulative [] `shouldBe` []
+      map snd (cumulative [1 .. 10]) `shouldSatisfy` (\fs -> and (zipWith close fs [0.1, 0.2 .. 1.0]))
+    it "round-trips through its file" $ do
+      tmp <- getTemporaryDirectory
+      pid <- getCurrentPid
+      let file = tmp ++ "/scan3d-size-distribution-" ++ show pid ++ ".json"
+      case sizeDistribution [4.2, 1, 3.3, 7.5, 0.1] of
+        Left e -> expectationFailure (show e)
+        Right d -> do
+          writeSizeDistribution file d
+          r <- readSizeDistribution file
+          removePathForcibly file
+          r `shouldBe` Right d
