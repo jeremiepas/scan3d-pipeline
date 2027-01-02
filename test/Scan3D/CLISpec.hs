@@ -37,7 +37,7 @@ granulometrySpec = describe "granulometry sub-command" $ do
     parseCommand ["granulometry"] `shouldBe` Left (BadArguments "granulometry")
     length scanPlan `shouldBe` 5
   it "reports D10, D50 and D90 and writes the distribution" $
-    bracket setup teardown $ \(root, work) -> do
+    bracket setup teardown $ \(root, work, _) -> do
       _ <- writeCleaned work (CleanedMesh (root ++ "/mesh.ply") 1 Metres)
       runGranulometry work >>= \case
         Left e -> expectationFailure (T.unpack e)
@@ -50,8 +50,15 @@ granulometrySpec = describe "granulometry sub-command" $ do
         Left e -> expectationFailure e
         Right d -> sdD50 d `shouldSatisfy` (\x -> abs (x - 24 ** (1 / 3)) < 1e-9)
   it "fails when there is no cleaned-mesh record" $
-    bracket setup teardown $ \(_, work) ->
+    bracket setup teardown $ \(_, work, _) ->
       runGranulometry (work ++ "/missing") >>= (`shouldSatisfy` either (const True) (const False))
+  it "returns a Left, not an exception, when the distribution cannot be written" $
+    bracket setup teardown $ \(root, work, _) -> do
+      _ <- writeCleaned work (CleanedMesh (root ++ "/mesh.ply") 1 Metres)
+      createDirectoryIfMissing True (work ++ "/" ++ distributionFile)
+      runGranulometry work >>= \case
+        Left e -> e `shouldSatisfy` T.isInfixOf "cannot write the size distribution"
+        Right r -> expectationFailure (T.unpack r)
   where
     setup = do
       tmp <- getTemporaryDirectory
@@ -65,11 +72,8 @@ granulometrySpec = describe "granulometry sub-command" $ do
       setPermissions tool (setOwnerExecutable True p)
       oldPath <- getEnv "PATH"
       setEnv "PATH" (root ++ ":" ++ oldPath)
-      pure (root, root ++ "/work") <* pure oldPath
-    teardown (root, _) = do
-      path <- getEnv "PATH"
-      setEnv "PATH" (drop (length root + 1) path)
-      removePathForcibly root
+      pure (root, root ++ "/work", oldPath)
+    teardown (root, _, oldPath) = setEnv "PATH" oldPath >> removePathForcibly root
 
 -- | The @frames@ sub-command: it writes the frame set and reports the kept and dropped counts.
 framesSpec :: Spec

@@ -53,7 +53,10 @@ data GrainError
 sieveDiameter :: Axes -> Either GrainError Double
 sieveDiameter (a, b, c) = case [(ax, v) | (ax, v) <- [(A, a), (B, b), (C, c)], not (v > 0 && not (isInfinite v))] of
   (ax, v) : _ -> Left (NonPositiveAxis ax v)
-  [] -> Right ((a * b * c) ** (1 / 3))
+  -- the product of the three cube roots does not overflow or underflow for extreme finite axes
+  [] -> Right (cbrt a * cbrt b * cbrt c)
+  where
+    cbrt x = x ** (1 / 3)
 
 -- | A grain of the mesh.
 data Grain = Grain
@@ -82,7 +85,8 @@ parseGrains = traverse grain . filter (not . T.all isSpace) . T.lines
         _ -> Left ("a grain line has three axis lengths: " <> l)
 
 -- | Segment the grains of a cleaned mesh with the delegated tool. The @Left@ names the tool when it
--- cannot start, fails, times out, or prints a line that is not a grain.
+-- cannot start, fails, times out, or prints a line that is not a grain. The tool is given at most one
+-- hour (3600 s) to run.
 granulometry :: CleanedMesh -> IO (Either Text [Grain])
 granulometry cm =
   runWith defaultOptions {timeLimitSeconds = Just 3600} [segmentationTool, T.pack (cleanedMesh cm)] >>= \case
@@ -106,7 +110,8 @@ data DistError
 -- | The quantile of fraction @p@ of the diameters, by linear interpolation between order statistics
 -- (Hyndman–Fan type 7): with the sorted diameters @x₀ ≤ … ≤ xₙ₋₁@ and @h = (n−1)·p@, it is
 -- @x⌊h⌋ + (h − ⌊h⌋)·(x⌊h⌋+1 − x⌊h⌋)@. An empty list is 'NoGrains', a @p@ outside @[0, 1]@ is
--- 'BadFraction'.
+-- 'BadFraction'. The diameters must not contain NaN (the order is then undefined); 'sieveDiameter'
+-- never gives one.
 quantile :: Double -> [Double] -> Either DistError Double
 quantile p xs
   | not (p >= 0 && p <= 1) = Left (BadFraction p)

@@ -217,9 +217,12 @@ runGranulometry dir =
           Left e -> pure (Left ("no size distribution: " <> T.pack (show e)))
           Right d -> do
             let file = dir </> distributionFile
-            writeSizeDistribution file d
-            pure . Right $
-              T.pack (show (length grains)) <> " grains; D10 " <> num (sdD10 d) <> " m, D50 " <> num (sdD50 d)
-                <> " m, D90 " <> num (sdD90 d) <> " m; size distribution written to " <> T.pack file
+            written <- try (writeSizeDistribution file d) :: IO (Either IOException ())
+            pure $ case written of
+              Left e -> Left ("cannot write the size distribution: " <> T.pack (show e))
+              Right () ->
+                Right $
+                  T.pack (show (length grains)) <> " grains; D10 " <> num (sdD10 d) <> " m, D50 " <> num (sdD50 d)
+                    <> " m, D90 " <> num (sdD90 d) <> " m; size distribution written to " <> T.pack file
   where
     num = T.pack . show

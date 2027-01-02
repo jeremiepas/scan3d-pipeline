@@ -42,7 +42,7 @@
 -- @CleanedMesh@, a metric mesh of a pile of pebbles. It segments the mesh into grains through a delegated
 -- tool, run through an argument vector (never a shell), by curvature thresholding or a watershed: a pile
 -- of pebbles comes out as one grain per pebble. Each grain gets an equivalent sieve diameter, the cube
--- root of the product of its three axis lengths `(a·b·c)^(1/3)`. The @SizeDistribution@ report holds the
+-- root of the product of its three axis lengths @(a·b·c)^(1\/3)@. The @SizeDistribution@ report holds the
 -- per-grain diameters, the cumulative size curve, and D10, D50 and D90 (type 7 quantiles of the
 -- diameters). The @granulometry@ sub-command reports D10, D50 and D90.
 --

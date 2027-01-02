@@ -190,8 +190,7 @@ path it wrote. A missing record fails and names the file.
 `granulometry` (module `Scan3D.Granulometry`) measures the grains of a `CleanedMesh`, a metric mesh
 of a pile of pebbles. It is optional and off by default. It segments the mesh into grains through a
 delegated tool, run through `System.Process.Argv` (an argument vector, never a shell), by curvature
-thresholding or a watershed. For example, a mesh of a pile of pebbles comes out as one grain per
-pebble.
+thresholding or a watershed. The tool must give one grain per pebble of the mesh.
 
 Each grain gets an equivalent sieve diameter, the cube root of the product of its three axis lengths
 `(a·b·c)^(1/3)`. A grain with axes 2, 4 and 8 has a diameter of 4. A grain with a non-positive axis
@@ -202,8 +201,13 @@ and D90, the diameters under which 10%, 50% and 90% of the grains fall. The quan
 rule (linear interpolation between the sorted diameters). For the diameters 1 to 10 mm, D10 is 1.9 mm,
 D50 is 5.5 mm and D90 is 9.1 mm.
 
-`scan3d granulometry WORKDIR` runs the segmentation and reports D10, D50 and D90. It needs the
-segmentation tool on the `PATH`; the tool is not provided by this library.
+`scan3d granulometry WORKDIR` runs the segmentation and reports D10, D50 and D90, and writes the
+size distribution to `WORKDIR/size-distribution.json`. It needs an executable named `scan3d-grains`
+on the `PATH`; the tool is not provided by this library. Its contract: it is run as
+`scan3d-grains <mesh-path>` (the metric `clean.ply` of the working directory, in metres), and it
+prints on standard output one grain per line, the three axis lengths in metres separated by spaces.
+It must exit with 0; a non-zero exit, a timeout (one hour) or a line that is not three positive
+numbers fails the command.
 
 ## Build and test
 
